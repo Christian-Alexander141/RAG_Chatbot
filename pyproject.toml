@@ -24,6 +24,7 @@ dependencies = [
     "chainlit",
     "sqlalchemy[asyncio]",
     "aiosqlite",
+    "exchangelib",  # Outlook-Plugin: Mails vom lokalen Exchange-Server lesen (EWS)
 ]
 
 [project.optional-dependencies]

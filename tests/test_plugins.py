@@ -1,4 +1,6 @@
 """Plugins: Einlesen aus plugins/, Tool-Schema, Fehlerbehandlung, Aufruf durch den Agenten und die Beispiele."""
+import json
+import sys
 import textwrap
 from pathlib import Path
 
@@ -384,6 +386,9 @@ def test_shipped_example_plugins_are_ready_and_run(workspace, monkeypatch):
     assert statuses["email_entwurf"].ready and statuses["vertrieb_leads"].ready
     assert statuses["arbeitsvertraege"].ready  # Beispiel für Gruppen-Einschränkung
     assert "HR" in statuses["arbeitsvertraege"].message
+    # Outlook-Plugin braucht den Zugang im Plugin-Ordner: ohne zugang.json wird es nicht angeboten
+    # (lokal ausgefüllte Zugänge, die nicht im Repository liegen, machen es einsatzbereit)
+    assert statuses["outlook_mails"].ready or "zugang.json" in statuses["outlook_mails"].message
 
     vertrieb = next(p for p in plugins.plugins() if p.name == "vertrieb_leads")
     text, _ = plugins.run(vertrieb, {"aktion": "anlegen", "firma": "Müller GmbH", "quelle": "Messe"})
@@ -404,3 +409,117 @@ def test_shipped_example_plugins_are_ready_and_run(workspace, monkeypatch):
     vertraege = next(p for p in plugins.plugins() if p.name == "arbeitsvertraege")
     text, _ = plugins.run(vertraege, {"datei": ""})
     assert "keine Verträge" in text
+
+
+# === Beispiel-Plugin outlook_mails: E-Mails des angemeldeten Nutzers aus Outlook (lokal, ohne Netz) ===
+OUTLOOK_ZUGANG = json.dumps({
+    "server": "https://exchange.test.local/EWS/Exchange.asmx",
+    "benutzer": "TEST\\svc-chatbot",
+    "passwort": "geheim",
+    "email_domaine": "test.local",
+    "standard_postfach": "chatbot@test.local",
+})
+
+
+def kopiere_outlook_plugin(zugang: str | None = None) -> Path:
+    """Legt das echte Plugin aus plugins/outlook_mails im isolierten Plugin-Ordner der Tests an."""
+    quelle = config.ROOT / "plugins" / "outlook_mails" / "plugin.py"
+    ordner = config.PLUGINS_DIR / "outlook_mails"
+    ordner.mkdir(parents=True, exist_ok=True)
+    (ordner / "plugin.py").write_text(quelle.read_text(encoding="utf-8"), encoding="utf-8")
+    if zugang is not None:
+        (ordner / "zugang.json").write_text(zugang, encoding="utf-8")
+    plugins.reset()
+    return ordner
+
+
+def outlook_modul():
+    import importlib
+
+    return importlib.import_module("user_plugins.outlook_mails.plugin")
+
+
+def test_outlook_plugin_wird_erst_mit_zugang_angeboten(workspace):
+    """ohne zugang.json: Status nennt die fehlende Datei; mit: Plugin und Tool-Argumente sind einsatzbereit."""
+    kopiere_outlook_plugin()
+    status = {s.folder: s for s in plugins.statuses()}["outlook_mails"]
+    assert not status.ready and "zugang.json" in status.message
+    assert "outlook_mails" not in {p.name for p in plugins.plugins()}
+
+    kopiere_outlook_plugin(OUTLOOK_ZUGANG)
+    status = {s.folder: s for s in plugins.statuses()}["outlook_mails"]
+    assert status.ready
+
+    tool = {t.name: t for t in plugins.tools()}["outlook_mails"]
+    schema = tool.tool_call_schema.model_json_schema()
+    argumente = schema["properties"]
+    assert set(argumente) == {"anzahl", "ungelesen", "suchbegriff"}
+    assert argumente["ungelesen"]["type"] == "boolean" and "ungelesen" not in schema.get("required", [])
+    assert "Betreff" in argumente["suchbegriff"]["description"]  # der Agent erfährt, worin gesucht wird
+
+
+def test_outlook_plugin_liest_postfach_des_angemeldeten_nutzers(workspace, monkeypatch):
+    kopiere_outlook_plugin(OUTLOOK_ZUGANG)
+    plugin = next(p for p in plugins.plugins() if p.name == "outlook_mails")
+    modul = outlook_modul()
+    gesehen = {}
+
+    def fake_abholen(zugang, postfach, anzahl, ungelesen):
+        gesehen.update(postfach=postfach, anzahl=anzahl, ungelesen=ungelesen)
+        return [
+            {"absender": "Müller GmbH <info@mueller.de>", "betreff": "Angebot Sommer",
+             "zeit": "11.06.2025 09:14", "text": "Der neue Preis beträgt 100 Euro."},
+            {"absender": "Kollege <c@firma.de>", "betreff": "Re: Angebot",
+             "zeit": "10.06.2025 18:02", "text": "Sehr gut."},
+        ]
+
+    monkeypatch.setattr(modul, "_abholen", fake_abholen)
+    # AD-Anmeldung: die E-Mail-Adresse aus dem AD bestimmt das Postfach — kein Tool-Aufruf kann es wechseln
+    monkeypatch.setattr(modul, "_angemeldeter_nutzer", lambda: ("mmueller", "m.mueller@firma.de"))
+
+    text, _ = plugins.run(plugin, {"anzahl": 5})
+    assert gesehen["postfach"] == "m.mueller@firma.de" and gesehen["anzahl"] == 5
+    assert gesehen["ungelesen"] is False
+    assert "Angebot Sommer" in text and "100 Euro" in text and "m.mueller@firma.de" in text
+
+    text, _ = plugins.run(plugin, {"ungelesen": True, "suchbegriff": "Sommer"})
+    assert gesehen["ungelesen"] is True and gesehen["anzahl"] == 100  # bei Suche mehr Kandidaten holen
+    assert "Kollege" not in text  # Suchbegriff filtert Betreff, Absender und Text
+
+    # Anzahl wird gekappt, egal was der Agent übergibt
+    plugins.run(plugin, {"anzahl": 100})
+    assert gesehen["anzahl"] == 25
+
+
+def test_outlook_plugin_ohne_anmeldung_nimmt_standard_postfach(workspace, monkeypatch):
+    kopiere_outlook_plugin(OUTLOOK_ZUGANG)
+    plugin = next(p for p in plugins.plugins() if p.name == "outlook_mails")
+    modul = outlook_modul()
+    gesehen = {}
+
+    def fake_abholen(zugang, postfach, anzahl, ungelesen):
+        gesehen["postfach"] = postfach
+        return []
+
+    monkeypatch.setattr(modul, "_abholen", fake_abholen)
+    monkeypatch.setattr(modul, "_angemeldeter_nutzer", lambda: ("", ""))  # z. B. Kommandozeile
+    text, _ = plugins.run(plugin, {})
+    assert gesehen["postfach"] == "chatbot@test.local"
+    assert "Keine passenden E-Mails" in text
+
+    # Name ohne AD-Adresse: Postfach wird aus Name und E-Mail-Domain der Zugang gebaut
+    monkeypatch.setattr(modul, "_angemeldeter_nutzer", lambda: ("TEST\\mueller", ""))
+    plugins.run(plugin, {})
+    assert gesehen["postfach"] == "mueller@test.local"
+
+
+def test_outlook_plugin_meldet_fehlerhafte_zugangsdatei(workspace):
+    for zugang, fehler in [
+        ("{} server", "kein gültiges JSON"),
+        ('{"benutzer": "x", "passwort": "y"}', "'server' fehlt"),
+        ('{"server": "exchange", "benutzer": "x", "passwort": "y"}', "EWS-Adresse"),
+    ]:
+        kopiere_outlook_plugin(zugang)
+        plugin = next(p for p in plugins.plugins() if p.name == "outlook_mails")
+        text, _ = plugins.run(plugin, {})
+        assert "fehlgeschlagen" in text and fehler in text, (fehler, text)

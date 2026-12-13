@@ -65,7 +65,9 @@ Deshalb gilt:
 
 ## 2. Schnellstart mit den Beispielen
 
-Die zwei mitgelieferten Plugins sind fertige Vorlagen:
+Die mitgelieferten Plugins sind fertige Vorlagen: `email_entwurf` (E-Mails ablegen), `vertrieb_leads`
+(Tabelle pflegen), `arbeitsvertraege` (Gruppen-Beschränkung, Abschnitt 8) und `outlook_mails`
+(E-Mails aus Outlook, Abschnitt 10):
 
 1. Backend starten: `python main.py`
 2. Im Chat probieren: „Leg einen Lead für die Firma Müller GmbH an, Quelle Messe" oder
@@ -307,3 +309,51 @@ Die Regeln:
   neuronaler Netze verwenden; der Status unter `--mode plugins` meldet einen Verstoß.
 - Änderungen an einem Plugin übernimmt die App nach einem Neustart; `--mode plugins` zeigt den
   aktuellen Stand.
+
+## 10. Beispiel: Outlook-Mails zusammenfassen (Exchange lokal)
+
+Das Plugin `outlook_mails` liest die neuesten E-Mails aus dem Posteingang des **angemeldeten
+Nutzers** vor — die Zusammenfassung schreibt der Chatbot selbst. Der Nutzer fragt einfach:
+„Fasse meine letzten 10 E-Mails zusammen“, „Habe ich ungelesene Mails?“ oder
+„Was steht in den Mails zum Thema Angebot?“.
+
+Es zeigt zwei Dinge, die viele Firmen-Plugins brauchen: einen **Zugang**, der im Plugin-Ordner
+liegt, und die **Identität des Nutzers** zur Laufzeit.
+
+### Zugang hinterlegen: zugang.json
+
+Ohne Zugangsdaten wird das Plugin gar nicht erst angeboten (`required_files`). Die Vorlage
+`zugang.beispiel.json` in `plugins/outlook_mails/` nach `zugang.json` kopieren und ausfüllen:
+
+```json
+{
+  "server": "https://exchange.firma.local/EWS/Exchange.asmx",
+  "benutzer": "FIRMA\\svc-chatbot",
+  "passwort": "…",
+  "email_domaine": "firma.de",
+  "standard_postfach": "chatbot@firma.de",
+  "zugriff": "impersonation",
+  "auth_type": "ntlm"
+}
+```
+
+- `server`: Die EWS-Adresse des lokalen Exchange-Servers. (Bei Exchange in der Cloud geht das
+  nicht — dort fordert Microsoft OAuth2; das Plugin ist für den lokalen Server gedacht.)
+- `benutzer`/`passwort`: Ein Dienstkonto, das die Postfächer lesen darf. Dafür dem Konto im
+  Exchange die **Impersonierung** (`zugriff: "impersonation"`) oder Vollzugriff auf die Postfächer
+  geben (`zugriff: "delegation"`).
+- `email_domaine`: Damit wird aus dem AD-Anmeldenamen die Postfach-Adresse gebaut, wenn das AD
+  keine E-Mail-Adresse liefert.
+- `standard_postfach`: Wessen Mails gelesen werden, wenn niemand angemeldet ist (z. B. Kommandozeile).
+- `zugang.json` steht in `.gitignore` — Passwörter gehören nie ins Repository.
+
+### Welches Postfach gelesen wird
+
+Das Plugin bestimmt das Postfach aus der Anmeldung, ein Vertauschen ist nicht möglich:
+
+1. Mit AD-Anmeldung: die E-Mail-Adresse aus dem Active Directory.
+2. Sonst: Anmeldename + `email_domaine`, z. B. `mmueller@firma.de`.
+3. Ohne Anmeldung: `standard_postfach`.
+
+Der Agent kann als Argumente nur `anzahl` (höchstens 25), `ungelesen` und `suchbegriff` übergeben —
+niemand kann damit das Postfach eines anderen lesen.

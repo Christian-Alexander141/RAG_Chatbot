@@ -1,0 +1,9 @@
+{
+  "server": "https://exchange.firma.local/EWS/Exchange.asmx",
+  "benutzer": "FIRMA\\svc-chatbot",
+  "passwort": "Hier das Passwort des Dienstkontos eintragen",
+  "email_domaine": "firma.de",
+  "standard_postfach": "chatbot@firma.de",
+  "zugriff": "impersonation",
+  "auth_type": "ntlm"
+}
