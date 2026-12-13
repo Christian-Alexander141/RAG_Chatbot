@@ -269,6 +269,82 @@ def test_disabled_setting_survives_reload_and_agents_rebuild(workspace):
     assert not chat_agent._agents  # der nächste Chat bindet die aktuelle Tool-Auswahl neu ein
 
 
+def test_plugins_can_be_limited_to_ad_groups(workspace):
+    write_plugin(config.PLUGINS_DIR, "begruessung", BEGRUESSUNG, **{"helfer.py": 'GRUSS = "Hallo"\n'})
+    write_plugin(config.PLUGINS_DIR, "geheim", '''
+        from Agents.plugins import Plugin
+
+        class Geheim(Plugin):
+            name = "geheim"
+            label = "Geheim"
+            description = "Nur für HR."
+            groups = ("HR",)
+
+            def run(self) -> str:
+                return "streng geheim"
+    ''')
+
+    # Ohne AD (groups=None) gilt keine Einschränkung: jeder bekommt alles
+    assert [p.name for p in plugins.allowed(None)] == ["begruessen", "geheim"]
+    assert [t.name for t in plugins.tools(None)] == ["begruessen", "geheim"]
+    # Mit AD: nur Mitglieder der Gruppe bekommen das eingeschränkte Plugin
+    assert [p.name for p in plugins.allowed(["hr"])] == ["begruessen", "geheim"]  # Groß-/Kleinschreibung egal
+    assert [p.name for p in plugins.allowed(["IT"])] == ["begruessen"]
+    assert [t.name for t in plugins.tools(["IT"])] == ["begruessen"]
+    assert "geheim" in plugins.prompt_section(["HR"])
+    assert "geheim" not in plugins.prompt_section(["IT"])
+    # Auch der DN einer Gruppe passt — in beide Richtungen (Plugin mit Name, Nutzer mit DN)
+    assert [p.name for p in plugins.allowed(["CN=HR,OU=Gruppen,DC=firma,DC=local"])] == ["begruessen", "geheim"]
+    write_plugin(config.PLUGINS_DIR, "geheim_dn", '''
+        from Agents.plugins import Plugin
+
+        class GeheimDN(Plugin):
+            name = "geheim_dn"
+            description = "Nur für HR."
+            groups = ("CN=HR,OU=Gruppen,DC=firma,DC=local",)
+
+            def run(self) -> str:
+                return "streng geheim"
+    ''')
+    plugins.reset()  # das neue Plugin erscheint erst nach dem Neuladen
+    assert [p.name for p in plugins.allowed(["hr"])] == ["begruessen", "geheim", "geheim_dn"]
+    # Der Status nennt die Einschränkung (für --mode plugins und die Einstellungen)
+    status = {s.folder: s for s in plugins.statuses()}["geheim"]
+    assert status.ready and "HR" in status.message
+
+
+def test_agent_gets_only_allowed_plugin_tools(workspace, vector_store, monkeypatch):
+    """Der Agent eines Nutzers ohne Berechtigung bekommt das Plugin weder als Tool noch im Prompt."""
+    monkeypatch.setattr(chat_agent.knowledge_base, "_vector_store", vector_store)
+    monkeypatch.setattr(chat_agent, "get_chat_model", lambda *args: None)
+    write_plugin(config.PLUGINS_DIR, "begruessung", BEGRUESSUNG, **{"helfer.py": 'GRUSS = "Hallo"\n'})
+    write_plugin(config.PLUGINS_DIR, "geheim", '''
+        from Agents.plugins import Plugin
+
+        class Geheim(Plugin):
+            name = "geheim"
+            description = "Nur für HR."
+            groups = ("HR",)
+
+            def run(self) -> str:
+                return "streng geheim"
+    ''')
+    prompts = []
+
+    class Recorder(ScriptedModel):
+        def _generate(self, messages, *args, **kwargs):
+            prompts.append(messages[0].content)
+            return super()._generate(messages, *args, **kwargs)
+
+    model = Recorder(responses=[AIMessage(content="Erledigt.")])
+    events = list(chat_agent.chat_stream(
+        "Test", agent=chat_agent.build_agent(model=model, plugin_groups=["IT"]), groups=["IT"]))
+
+    assert events[-1]["result"]["text"] == "Erledigt."
+    assert "begruessen" in prompts[0]
+    assert "geheim" not in prompts[0]
+
+
 def test_shipped_example_plugins_are_ready_and_run(workspace, monkeypatch):
     """Die Beispiel-Plugins aus plugins/ müssen ohne Nacharbeit funktionieren."""
     monkeypatch.setattr(config, "PLUGINS_DIR", config.ROOT / "plugins")
@@ -276,6 +352,8 @@ def test_shipped_example_plugins_are_ready_and_run(workspace, monkeypatch):
 
     statuses = {s.folder: s for s in plugins.statuses()}
     assert statuses["email_entwurf"].ready and statuses["vertrieb_leads"].ready
+    assert statuses["arbeitsvertraege"].ready  # Beispiel für Gruppen-Einschränkung
+    assert "HR" in statuses["arbeitsvertraege"].message
 
     vertrieb = next(p for p in plugins.plugins() if p.name == "vertrieb_leads")
     text, _ = plugins.run(vertrieb, {"aktion": "anlegen", "firma": "Müller GmbH", "quelle": "Messe"})
@@ -290,3 +368,9 @@ def test_shipped_example_plugins_are_ready_and_run(workspace, monkeypatch):
     assert "Emails/" in text
     entwuerfe = list((config.WORKSPACE_DIR / "Emails").glob("*.eml"))
     assert len(entwuerfe) == 1
+
+    # Beispiel für Gruppen-Einschränkung: ohne AD darf jeder, mit AD nur die Gruppe HR
+    assert "arbeitsvertraege" not in {p.name for p in plugins.allowed(["IT"])}
+    vertraege = next(p for p in plugins.plugins() if p.name == "arbeitsvertraege")
+    text, _ = plugins.run(vertraege, {"datei": ""})
+    assert "keine Verträge" in text

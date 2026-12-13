@@ -81,6 +81,9 @@ class Plugin:
     #: False = Plugin wird nicht angeboten. Abschalten im Code oder, ohne Codeänderung, in den
     #: Einstellungen der Oberfläche (dort können es Admins für alle Nutzer an- und abschalten).
     enabled: bool = True
+    #: AD-Gruppen, deren Mitglieder das Plugin nutzen dürfen, z. B. ("HR", "Personal"). Leer = alle
+    #: Nutzer. Ohne AD-Anmeldung gilt keine Einschränkung. Namen oder DNs, Groß-/Kleinschreibung egal.
+    groups: Sequence[str] = ()
 
     #: Ordner des Plugins. Setzt der Lader, bevor setup() aufgerufen wird.
     folder: Path = Path(".")
@@ -229,7 +232,8 @@ def discover(directory: Optional[Path] = None, reserved: Sequence[str] = ()) -> 
                 statuses.append(PluginStatus(folder.name, "", False, f"{cls.__name__}(): {type(exc).__name__}: {exc}"))
                 continue
             problem = _check(plugin, taken)
-            statuses.append(PluginStatus(folder.name, plugin.name, problem is None, problem or "bereit"))
+            message = problem or ("bereit" + (f", nur für Gruppen: {', '.join(plugin.groups)}" if plugin.groups else ""))
+            statuses.append(PluginStatus(folder.name, plugin.name, problem is None, message))
             if problem is None:
                 taken.add(plugin.name)
                 ready.append(plugin)
@@ -313,12 +317,12 @@ def set_enabled(name: str, enabled: bool) -> None:
 
 
 # === Zwischenspeicher für die laufende App ===
-# (alle gefundenen, aktiven, Statusmeldungen, aktive Tools) — wird einmalig eingelesen
-_cache: Optional[tuple[list[Plugin], list[Plugin], list[PluginStatus], list[BaseTool]]] = None
+# (alle gefundenen, aktiven, Statusmeldungen, aktive Tools je Name) — wird einmalig eingelesen
+_cache: Optional[tuple[list[Plugin], list[Plugin], list[PluginStatus], dict[str, BaseTool]]] = None
 _cache_lock = threading.Lock()
 
 
-def _loaded() -> tuple[list[Plugin], list[Plugin], list[PluginStatus], list[BaseTool]]:
+def _loaded() -> tuple[list[Plugin], list[Plugin], list[PluginStatus], dict[str, BaseTool]]:
     global _cache
     with _cache_lock:
         if _cache is None:
@@ -331,8 +335,29 @@ def _loaded() -> tuple[list[Plugin], list[Plugin], list[PluginStatus], list[Base
                 if status.ready and status.name in disabled:
                     status.message = "in den Einstellungen deaktiviert (gilt für alle Nutzer)"
             active = [p for p in found if p.name not in disabled]
-            _cache = (found, active, statuses, [as_tool(p) for p in active])
+            _cache = (found, active, statuses, {p.name: as_tool(p) for p in active})
         return _cache
+
+
+def _group_names(group: str) -> set[str]:
+    """Gruppenname oder DN in allen Schreibweisen: der ganze Eintrag und, bei einem DN, dessen CN.
+
+    So passt "HR" auf den DN "CN=HR,OU=Gruppen,DC=firma,DC=local" und umgekehrt.
+    """
+    names = {group.casefold()}
+    if "=" in group:
+        names.add(group.split(",")[0].split("=", 1)[1].casefold())
+    return names
+
+
+def _may_use(plugin: Plugin, user_groups: Optional[Sequence[str]]) -> bool:
+    """Darf dieser Nutzer das Plugin nutzen? user_groups None = ohne AD: keine Einschränkung."""
+    if not plugin.groups or user_groups is None:
+        return True
+    wanted: set[str] = set()
+    for group in plugin.groups:
+        wanted |= _group_names(group)
+    return any(names & wanted for names in map(_group_names, user_groups))
 
 
 def all_plugins() -> list[Plugin]:
@@ -345,6 +370,14 @@ def plugins() -> list[Plugin]:
     return list(_loaded()[1])
 
 
+def allowed(user_groups: Optional[Sequence[str]] = None) -> list[Plugin]:
+    """Aktive Plugins, die dieser Nutzer nutzen darf (Plugin.groups, AD-Gruppen des Nutzers).
+
+    user_groups None = ohne AD-Anmeldung: alle aktiven Plugins, auch die mit Gruppen-Einschränkung.
+    """
+    return [p for p in plugins() if _may_use(p, user_groups)]
+
+
 def find(name: str) -> Optional[Plugin]:
     """Plugin nach Tool-Name suchen, auch wenn es deaktiviert ist (für --plugin und die Einstellungen)."""
     return next((p for p in _loaded()[0] if p.name == name), None)
@@ -354,9 +387,10 @@ def statuses() -> list[PluginStatus]:
     return list(_loaded()[2])
 
 
-def tools() -> list[BaseTool]:
-    """Alle aktiven Plugins als Tools, zum Anhängen an create_agent(tools=...)."""
-    return list(_loaded()[3])
+def tools(user_groups: Optional[Sequence[str]] = None) -> list[BaseTool]:
+    """Aktive Plugins, die dieser Nutzer nutzen darf, als Tools, zum Anhängen an create_agent(tools=...)."""
+    tool_map = _loaded()[3]
+    return [tool_map[p.name] for p in allowed(user_groups)]
 
 
 def labels() -> dict[str, str]:
@@ -364,9 +398,9 @@ def labels() -> dict[str, str]:
     return {p.name: p.label for p in _loaded()[0]}
 
 
-def prompt_section() -> str:
+def prompt_section(user_groups: Optional[Sequence[str]] = None) -> str:
     """Abschnitt für den System-Prompt des Werkzeug-Agenten. Kleine Modelle finden Tools so leichter."""
-    found = plugins()
+    found = allowed(user_groups)
     if not found:
         return ""
     lines = [f"- {p.name}: {p.description.splitlines()[0]}" for p in found]

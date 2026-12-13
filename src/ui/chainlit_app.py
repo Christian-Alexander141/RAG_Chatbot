@@ -124,7 +124,8 @@ async def _has_access() -> bool:
     """Mit AD: Hat das Konto noch Zugang (nicht gesperrt, deaktiviert, ...)? Sonst ein Hinweis statt einer Antwort.
 
     Das braucht es für Chats, die schon offen sind: Neue Verbindungen weist der LoginGuard im API-Server ab.
-    Ändern sich die Admin-Rechte, passt sich die Modellauswahl an.
+    Ändern sich die Admin-Rechte, passt sich die Modellauswahl an. Die AD-Gruppen landen in der Sitzung:
+    Sie bestimmen, welche Plugins der Nutzer bekommt (Plugin.groups).
     """
     if not ad_auth.enabled():
         return True
@@ -139,6 +140,7 @@ async def _has_access() -> bool:
         return False
     previous = cl.user_session.get("admin")
     cl.user_session.set("admin", access.admin)
+    cl.user_session.set("groups", access.groups)
     if previous is not None and previous != access.admin:
         await _send_settings()  # z. B. keine Cloud-Modelle mehr: Auswahl und gewählte Modelle neu
         await _open_documents_panel()  # Löschknöpfe passend zur Rolle
@@ -182,11 +184,16 @@ async def _send_settings() -> None:
     for status in plugins.statuses():
         if not status.ready:
             continue  # schadhafte Plugins bekommen keinen Eintrag, siehe --mode plugins
+        plugin = plugins.find(status.name)
         label = labels.get(status.name, status.name)
+        notes = []
+        if plugin is not None and plugin.groups:
+            notes.append("Nur für Gruppen: " + ", ".join(plugin.groups) + ".")
+        if not _admin_rights():
+            notes.append("Nur Admins können Plugins an- und abschalten.")
         widgets.append(Switch(id=f"plugin_{status.name}", label=f"Plugin: {label}",
                               initial=status.name not in disabled, disabled=not _admin_rights(),
-                              description=None if _admin_rights()
-                              else "Nur Admins können Plugins an- und abschalten."))
+                              description=" ".join(notes) or None))
     await cl.ChatSettings(widgets).send()
 
 
@@ -248,9 +255,10 @@ async def start() -> None:
     if networks:
         text += ("\n- **Eigene neuronale Netze:** " + ", ".join(networks.values())
                  + ". Bilder oder Dateien dafür hängst du einfach an die Nachricht an.")
-    active = await cl.make_async(plugins.plugins)()
-    if active:
-        text += ("\n- **Automatisierungen (Plugins):** " + ", ".join(p.label for p in active)
+    groups = cl.user_session.get("groups")  # AD-Gruppen: bestimmen, welche Plugins dieser Nutzer bekommt
+    mine = await cl.make_async(lambda: [p.label for p in plugins.allowed(groups)])()
+    if mine:
+        text += ("\n- **Automatisierungen (Plugins):** " + ", ".join(mine)
                  + ". Einfach im Chat darum bitten, z. B. „Leg einen Lead für die Firma Müller an“.")
     await cl.Message(text, actions=[cl.Action(name="open_documents", payload={}, label="Wissensquellen öffnen")]).send()
 
@@ -272,7 +280,8 @@ async def resume(thread: ThreadDict) -> None:
         return
     await _send_settings()
     models = cl.user_session.get("models")
-    await cl.make_async(seed_history)(thread["id"], exchanges, None, models.agent)
+    await cl.make_async(seed_history)(thread["id"], exchanges, None, models.agent,
+                                      cl.user_session.get("groups"))
     cl.user_session.set("thread_named", True)
     await _open_documents_panel()
 
@@ -394,7 +403,8 @@ async def _answer(text: str) -> None:
     current: Optional[cl.Step] = None
     result: Optional[dict] = None
 
-    events = chat_stream(text, cl.context.session.thread_id, models=cl.user_session.get("models"))
+    events = chat_stream(text, cl.context.session.thread_id, models=cl.user_session.get("models"),
+                         groups=cl.user_session.get("groups"))
     done = object()
     try:
         while (event := await cl.make_async(next)(events, done)) is not done:

@@ -14,7 +14,7 @@ from __future__ import annotations
 import logging
 import uuid
 from dataclasses import dataclass
-from typing import Any, Iterator, Optional
+from typing import Any, Iterator, Optional, Sequence
 
 from langchain.agents import create_agent
 from langchain.agents.middleware import ModelRequest, dynamic_prompt
@@ -55,9 +55,9 @@ das offen. Wurde ein Bild oder Video erzeugt, erwähne nur kurz, dass es unten a
 MAX_TOOL_OUTPUT = 1500
 MAX_HISTORY_MESSAGES = 20
 
-# Je gewähltem Modell ein Agent bzw. Chat-Modell. Der Verlauf liegt in einem gemeinsamen Speicher,
-# damit er erhalten bleibt, wenn jemand das Agent-Modell wechselt.
-_agents: dict[str, Any] = {}
+# Je gewähltem Modell und erlaubter Plugin-Auswahl ein Agent bzw. Chat-Modell. Der Verlauf liegt in
+# einem gemeinsamen Speicher, damit er erhalten bleibt, wenn jemand das Agent-Modell wechselt.
+_agents: dict[tuple[str, tuple[str, ...]], Any] = {}
 _chat_models: dict[tuple[str, str], Any] = {}
 _checkpointer = InMemorySaver()
 _histories: dict[str, list[BaseMessage]] = {}
@@ -71,11 +71,13 @@ class TurnContext:
 
     documents: str = ""
     models: Optional[ModelChoice] = None
+    # AD-Gruppen des Nutzers, für Plugins mit Gruppen-Einschränkung. None = ohne AD (keine Einschränkung).
+    groups: Optional[Sequence[str]] = None
 
 
-def agent_prompt() -> str:
-    """AGENT_PROMPT plus die eigenen neuronalen Netze und Plugins, damit auch kleine Modelle sie finden."""
-    sections = [neural_networks.prompt_section(), plugins.prompt_section()]
+def agent_prompt(groups: Optional[Sequence[str]] = None) -> str:
+    """AGENT_PROMPT plus die eigenen neuronalen Netze und die für diesen Nutzer erlaubten Plugins."""
+    sections = [neural_networks.prompt_section(), plugins.prompt_section(groups)]
     extra = "\n".join(s for s in sections if s)
     return f"{AGENT_PROMPT}\n{extra}" if extra else AGENT_PROMPT
 
@@ -85,13 +87,14 @@ def add_retrieved_context(request: ModelRequest) -> str:
     """Hängt die Dokumenttreffer an den Prompt. Kleine Modelle rufen ein Suchtool oft nicht selbst auf."""
     context = getattr(request.runtime, "context", None)
     documents = getattr(context, "documents", "")
+    groups = getattr(context, "groups", None)
     if not documents:
-        return agent_prompt()
-    return f"{agent_prompt()}\n\nTreffer aus den Firmendokumenten:\n{documents}"
+        return agent_prompt(groups)
+    return f"{agent_prompt(groups)}\n\nTreffer aus den Firmendokumenten:\n{documents}"
 
 
 def build_agent(model: Any = None, checkpointer: Any = None, tools: Optional[list] = None,
-                model_name: Optional[str] = None):
+                model_name: Optional[str] = None, plugin_groups: Optional[Sequence[str]] = None):
     if model is None:
         from langchain_ollama import ChatOllama
 
@@ -104,8 +107,9 @@ def build_agent(model: Any = None, checkpointer: Any = None, tools: Optional[lis
             reasoning=config.AGENT_REASONING,
         )
     if tools is None:
-        # Eingebaute Tools, eigene neuronale Netze und Plugins. Für create_agent sind alle einfach Tools.
-        tools = TOOLS + neural_networks.tools() + plugins.tools()
+        # Eingebaute Tools, eigene neuronale Netze und die für diesen Nutzer erlaubten Plugins.
+        # Nicht erlaubte Plugins bekommt der Agent gar nicht erst: Sie lassen sich nicht aufrufen.
+        tools = TOOLS + neural_networks.tools() + plugins.tools(plugin_groups)
     return create_agent(
         model=model,
         tools=tools,
@@ -126,12 +130,14 @@ def build_chat_model(name: Optional[str] = None, agent_name: Optional[str] = Non
     return ChatOllama(model=name, base_url=config.OLLAMA_BASE_URL, temperature=0.3)
 
 
-def get_agent(model_name: Optional[str] = None):
+def get_agent(model_name: Optional[str] = None, groups: Optional[Sequence[str]] = None):
+    """Agent für dieses Modell und diese Nutzer-Gruppen. Gleiche Gruppen teilen sich den Agenten."""
     name = model_name or config.AGENT_MODEL
-    if name not in _agents:
+    key = (name, tuple(p.name for p in plugins.allowed(groups)))
+    if key not in _agents:
         config.ensure_dirs()
-        _agents[name] = build_agent(checkpointer=_checkpointer, model_name=name)
-    return _agents[name]
+        _agents[key] = build_agent(checkpointer=_checkpointer, model_name=name, plugin_groups=groups)
+    return _agents[key]
 
 
 def reset_agents() -> None:
@@ -160,12 +166,12 @@ def _writer_messages(history: list[BaseMessage], question: str, documents: str,
 
 
 def seed_history(chat_id: str, exchanges: list[tuple[str, str]], agent: Any = None,
-                 model_name: Optional[str] = None) -> None:
+                 model_name: Optional[str] = None, groups: Optional[Sequence[str]] = None) -> None:
     """Stellt den Verlauf eines gespeicherten Chats wieder her (nach Neustart oder beim Öffnen eines alten Chats).
 
     exchanges sind (Rolle, Text) mit Rolle "user" oder "assistant". Ein laufender Verlauf wird nicht überschrieben.
     """
-    agent = agent or get_agent(model_name)
+    agent = agent or get_agent(model_name, groups)
     thread = {"configurable": {"thread_id": chat_id}}
     if agent.get_state(thread).values.get("messages"):
         return
@@ -256,17 +262,20 @@ def _run_document_lookup(message: str, chat_id: str, agent: Any, names: list[str
 
 
 def chat_stream(message: str, chat_id: Optional[str] = None, agent: Any = None,
-                chat_model: Any = None, models: Optional[ModelChoice] = None) -> Iterator[dict[str, Any]]:
+                chat_model: Any = None, models: Optional[ModelChoice] = None,
+                groups: Optional[Sequence[str]] = None) -> Iterator[dict[str, Any]]:
     """Wie chat(), liefert aber Ereignisse, sobald sie eintreten (Fortschritt und Antwort-Tokens).
 
     Ereignisse (Schlüssel "event"): start, retrieval_start, retrieval_end, agent_start, image_agent_start,
     video_agent_start oder lookup_start, tool_start, tool_end, write_start, token, done. "done" enthält unter
     "result" das Ergebnis wie chat().
     models gibt die Modelle für diesen Zug vor (Einstellungen des Nutzers), sonst gilt die Konfiguration.
+    groups sind die AD-Gruppen des Nutzers: Plugins mit Gruppen-Einschränkung (Plugin.groups) bekommt
+    der Agent nur, wenn der Nutzer Mitglied ist. None = ohne AD, dann alle Plugins.
     """
     chat_id = chat_id or f"chat-{uuid.uuid4().hex[:12]}"
     models = models or ModelChoice.defaults()
-    agent = agent or get_agent(models.agent)
+    agent = agent or get_agent(models.agent, groups)
     chat_model = chat_model or get_chat_model(models.chat, models.agent)
     yield {"event": "start", "chat_id": chat_id}
 
@@ -292,7 +301,7 @@ def chat_stream(message: str, chat_id: Optional[str] = None, agent: Any = None,
             logger.warning("Wissensbasis nicht verfügbar", exc_info=True)
             documents = ""
         yield {"event": "retrieval_end", "documents": documents}
-        turn = yield from _run_tool_agent(message, chat_id, agent, TurnContext(documents, models))
+        turn = yield from _run_tool_agent(message, chat_id, agent, TurnContext(documents, models, groups))
 
     tool_messages = [m for m in turn if isinstance(m, ToolMessage)]
     artifacts = [m.artifact for m in tool_messages if isinstance(m.artifact, dict)]
@@ -328,12 +337,13 @@ def chat_stream(message: str, chat_id: Optional[str] = None, agent: Any = None,
 
 
 def chat(message: str, chat_id: Optional[str] = None, agent: Any = None, chat_model: Any = None,
-         models: Optional[ModelChoice] = None) -> dict[str, Any]:
+         models: Optional[ModelChoice] = None, groups: Optional[Sequence[str]] = None) -> dict[str, Any]:
     """Schickt eine Nachricht durch Agent und Chat-Modell. Der Verlauf wird pro chat_id gehalten.
 
     Gibt {"chat_id", "text", "images", "videos"} zurück: die in diesem Zug erzeugten Bilder und Videos.
+    groups: AD-Gruppen des Nutzers für Plugins mit Gruppen-Einschränkung (None = ohne AD, alle Plugins).
     """
-    for event in chat_stream(message, chat_id, agent, chat_model, models):
+    for event in chat_stream(message, chat_id, agent, chat_model, models, groups):
         if event["event"] == "done":
             return event["result"]
     raise RuntimeError("chat_stream ist ohne Ergebnis beendet worden")

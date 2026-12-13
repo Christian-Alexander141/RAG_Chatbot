@@ -189,13 +189,27 @@ def health() -> dict[str, str]:
     return {"status": "ok"}
 
 
+def _user_groups(request: Request) -> Optional[list[str]]:
+    """AD-Gruppen des aufrufenden Nutzers, für Plugins mit Gruppen-Einschränkung (Plugin.groups).
+
+    Ohne AD: None (keine Einschränkung). Mit AD, aber ohne auflösbaren Nutzer: leere Liste — dann gibt
+    es nur Plugins ohne Gruppen-Einschränkung. Das Ergebnis der AD-Prüfung gilt AD_CHECK_SECONDS.
+    """
+    if not ad_auth.enabled():
+        return None
+    user = _token_user(request)
+    if user is None:
+        return []
+    return list(ad_auth.check_access(user.identifier).groups)
+
+
 @app.post("/chat", response_model=ChatResponse)
 @app.post("/rag", response_model=ChatResponse, include_in_schema=False)  # alter Pfad des Frontends
-def chat_endpoint(payload: ChatRequest) -> ChatResponse:
+def chat_endpoint(payload: ChatRequest, request: Request) -> ChatResponse:
     from Agents.chat_agent import chat
 
     try:
-        result = chat(payload.message, payload.chatId)
+        result = chat(payload.message, payload.chatId, groups=_user_groups(request))
     except Exception as exc:
         raise HTTPException(status_code=502, detail=f"Der Agent ist fehlgeschlagen: {exc}") from exc
     return ChatResponse(

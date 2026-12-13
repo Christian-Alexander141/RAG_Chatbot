@@ -176,6 +176,7 @@ das Plugin selbst; unter den Arbeitsschritten erscheint der `label`-Name.
 | `description` | ja | Wofür das Plugin da ist und wann der Agent es aufrufen soll. |
 | `required_files` | nein | Dateien im Plugin-Ordner, ohne die das Plugin nicht angeboten wird. |
 | `enabled` | nein | `False` = Plugin wird nicht angeboten (Abschalten im Code). Ohne Codeänderung geht das auch in der Oberfläche, siehe Abschnitt 7. |
+| `groups` | nein | AD-Gruppen, deren Mitglieder das Plugin nutzen dürfen, z. B. `("HR",)`. Leer = alle. Siehe Abschnitt 8. |
 
 ### Methoden
 
@@ -266,7 +267,33 @@ abgeschaltetes Plugin weiterhin:
 python main.py --mode plugins --plugin vertrieb_leads --args '{"aktion": "auflisten"}'
 ```
 
-## 8. Grenzen und Sicherheit
+## 8. Plugins auf Gruppen beschränken (Rollen)
+
+Manche Automatisierungen sind nichts für alle: Ein Plugin, das Arbeitsverträge ausliest, gehört in die
+Hände der HR-Abteilung. Dafür bekommt jedes Plugin das Klassenattribut `groups`:
+
+```python
+class Arbeitsvertraege(Plugin):
+    name = "arbeitsvertraege"
+    description = "Liest Arbeitsverträge aus dem Ordner Vertraege des Workspace vor. ..."
+    groups = ("HR", "Personal")  # leer oder weggelassen = alle Nutzer
+```
+
+Die Regeln:
+
+- **Mit AD-Anmeldung** (`AD_ENABLED=true`): Das Plugin bekommen nur Mitglieder mindestens einer der
+  genannten Gruppen. Verglichen wird der Gruppenname oder der DN (Groß-/Kleinschreibung egal); die
+  Mitgliedschaft gilt auch über verschachtelte Gruppen. Die Gruppen des Nutzers liest die App bei der
+  Anmeldung und laufend nach (`AD_CHECK_SECONDS`): Fällt die Mitgliedschaft weg, greift das sofort.
+- **Ohne AD**: keine Einschränkung, jeder bekommt das Plugin.
+- **Durchsetzung**: Der Agent des Nutzers bekommt das Plugin gar nicht erst als Tool — das Sprachmodell
+  kann es weder sehen noch aufrufen, und es erscheint nicht in der Willkommensnachricht. In den
+  Einstellungen steht dabei „Nur für Gruppen: …". Das globale An-/Abschalten (Abschnitt 7) bleibt
+  davon unberührt: Beide Regeln müssen erfüllt sein.
+- **API-Aufrufe** (`POST /chat`): Mit AD werden die Gruppen aus dem Anmelde-Token aufgelöst; ohne
+  Token gibt es nur Plugins ohne Gruppen-Einschränkung.
+
+## 9. Grenzen und Sicherheit
 
 - Der Workspace ist der sichere Bereich für Ein- und Ausgaben. Pfade außerhalb werden abgelehnt.
 - Tools, die in fremde Systeme schreiben (echter E-Mail-Versand, CRM-Schnittstellen), brauchen Zugänge

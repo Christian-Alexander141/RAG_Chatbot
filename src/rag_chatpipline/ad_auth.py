@@ -76,6 +76,9 @@ class Access:
     allowed: bool
     admin: bool = False
     reason: str = ""  # warum kein Zugang
+    # Gruppen des Nutzers als Namen und DNs, auch über verschachtelte Mitgliedschaften. Basis für
+    # Plugins, die auf bestimmte Gruppen beschränkt sind (Plugin.groups, siehe docs/plugins.md).
+    groups: tuple[str, ...] = ()
 
 
 _lock = threading.Lock()
@@ -272,12 +275,30 @@ def _member_of_any(connection: Any, user_dn: str, groups: list[str]) -> bool:
     return False
 
 
+def _user_groups(connection: Any, user_dn: str) -> list[str]:
+    """Gruppen des Nutzers als Namen und DNs, auch über verschachtelte Mitgliedschaften (IN_CHAIN).
+
+    Plugins vergleichen gegen diese Liste (Plugin.groups): Deshalb stehen Name und DN der Gruppe
+    darin, damit beides funktioniert.
+    """
+    found = _search(connection, base_dn(),
+                    f"(&(objectClass=group)(member:{_IN_CHAIN}:={escape(user_dn)}))", ["cn"])
+    groups: list[str] = []
+    for entry in found:
+        name = _first(entry.get("attributes") or {}, "cn")
+        if name:
+            groups.append(name)
+        groups.append(entry["dn"])
+    return groups
+
+
 def _groups_access(connection: Any, user_dn: str) -> Access:
-    """Admin? Und ohne Admin-Rechte: in einer erlaubten Gruppe?"""
+    """Admin? Und ohne Admin-Rechte: in einer erlaubten Gruppe? Liefert auch die Gruppen des Nutzers."""
+    groups = _user_groups(connection, user_dn)
     admin = _member_of_any(connection, user_dn, config.AD_ADMIN_GROUPS)
     if config.AD_ALLOWED_GROUPS and not admin and not _member_of_any(connection, user_dn, config.AD_ALLOWED_GROUPS):
         return Access(False, reason="in keiner Gruppe aus AD_ALLOWED_GROUPS")
-    return Access(True, admin=admin)
+    return Access(True, admin=admin, groups=tuple(groups))
 
 
 def _remember(username: str, access: Access) -> None:

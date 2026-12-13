@@ -65,7 +65,12 @@ class FakeConnection:
             raise ConnectionResetError("Verbindung vom AD getrennt")
         users = self.ad.users
         hits = []
-        if "(objectClass=group)" in search_filter:
+        if "(member:" in search_filter:
+            # Gruppen eines Nutzers (auch verschachtelte Mitgliedschaften), wie ad_auth._user_groups sie fragt
+            member = next((dn for dn in users if ad_auth.escape(dn) in search_filter), None)
+            hits = [(dn, {"cn": name}) for name, dn in self.ad.groups.items()
+                    if member and dn in self.ad.members.get(member, set())]
+        elif "(objectClass=group)" in search_filter:
             hits = [(dn, {}) for name, dn in self.ad.groups.items() if f"(cn={ad_auth.escape(name)})" in search_filter]
         elif search_filter.startswith("(memberOf:"):
             hits = [(base, {}) for group in self.ad.members.get(base, ()) if ad_auth.escape(group) in search_filter]
@@ -207,9 +212,19 @@ def test_check_config(ad, monkeypatch, tmp_path):
 
 def test_active_account_has_access_and_admins_are_recognised(ad, monkeypatch):
     monkeypatch.setattr(config, "AD_ADMIN_GROUPS", ["Chatbot-Admins"])
-    assert ad_auth.check_access("mmuster") == ad_auth.Access(True, admin=False)
-    assert ad_auth.check_access("aadmin") == ad_auth.Access(True, admin=True)
+    assert ad_auth.check_access("mmuster") == ad_auth.Access(True, admin=False,
+                                                             groups=("Chatbot-Nutzer", GROUP_DN))
+    assert ad_auth.check_access("aadmin") == ad_auth.Access(True, admin=True,
+                                                           groups=("Chatbot-Admins", ADMINS_DN))
     assert ad.service_binds() == ["svc-chatbot@firma.local"]  # eine Verbindung des Dienstkontos für alle Abfragen
+
+
+def test_access_carries_the_users_groups(ad):
+    """Die Gruppen des Nutzers (Name und DN) stehen im Zugang: Sie begrenzen Plugins auf Rollen."""
+    ad_auth.authenticate("mmuster", "geheim")  # Anmeldung prüft die Gruppen und merkt sie sich für check_access
+    assert ad_auth.check_access("mmuster").groups == ("Chatbot-Nutzer", GROUP_DN)
+    ad.members[USER_DN].clear()
+    assert ad_auth.check_access("mmuster").groups == ()  # Mitgliedschaft weg = Gruppe weg
 
 
 def account_expires_in(seconds):
