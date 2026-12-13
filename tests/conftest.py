@@ -27,6 +27,17 @@ def no_user_networks(tmp_path, monkeypatch):
     neural_networks.reset()
 
 
+@pytest.fixture(autouse=True)
+def no_user_plugins(tmp_path, monkeypatch):
+    """Tests sehen nie die echten Plugins unter plugins/, nur die, die ein Test selbst anlegt."""
+    from Agents import plugins
+
+    monkeypatch.setattr(config, "PLUGINS_DIR", tmp_path / "plugins")
+    plugins.reset()
+    yield
+    plugins.reset()
+
+
 @pytest.fixture
 def workspace(tmp_path, monkeypatch):
     """Isolierter Workspace, damit Tests nie echte Daten anfassen."""

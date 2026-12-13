@@ -70,6 +70,9 @@ SPEECH_MAX_SECONDS = int(os.getenv("SPEECH_MAX_SECONDS", "120"))
 # Eigene neuronale Netze (je Netz ein Unterordner mit network.py), siehe docs/eigene-netze.md
 NETWORKS_DIR = Path(os.getenv("NETWORKS_DIR", ROOT / "networks")).resolve()
 
+# Eigene Plugins (je Plugin ein Unterordner mit plugin.py), siehe docs/plugins.md
+PLUGINS_DIR = Path(os.getenv("PLUGINS_DIR", ROOT / "plugins")).resolve()
+
 CORS_ORIGINS = [o for o in os.getenv("CORS_ORIGINS", "http://localhost:3000").split(",") if o]
 
 # Anmeldung mit Microsoft Active Directory (optional, siehe README). Aus: keine Anmeldeseite, wie ohne AD.

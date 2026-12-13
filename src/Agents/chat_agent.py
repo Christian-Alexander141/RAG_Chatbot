@@ -6,6 +6,7 @@
 - Bildwünsche ("Erstelle ein Bild von ...") gehen statt an den Werkzeug-Agenten direkt an den Bild-Agenten,
   Videowünsche ("Erstelle ein Video von ...", "Animiere das Bild") direkt an den Video-Agenten.
 - Eigene neuronale Netze (networks/, siehe docs/eigene-netze.md) bekommt der Werkzeug-Agent als zusätzliche Tools.
+- Plugins (plugins/, siehe docs/plugins.md) ebenso: Erweiterungen wie E-Mail- oder Vertriebsautomatisierung.
 - Dokumentanfragen ("Gib mir die Reisekostenrichtlinie") beantwortet die deterministische Dokumentsuche ohne Modell.
 """
 from __future__ import annotations
@@ -22,7 +23,7 @@ from langgraph.checkpoint.memory import InMemorySaver
 
 from rag_chatpipline import config, knowledge_base
 
-from . import document_lookup, image_agent, neural_networks, video_agent
+from . import document_lookup, image_agent, neural_networks, plugins, video_agent
 from .models import ModelChoice
 from .tools import TOOLS, retrieve_context
 
@@ -73,9 +74,10 @@ class TurnContext:
 
 
 def agent_prompt() -> str:
-    """AGENT_PROMPT plus die eigenen neuronalen Netze, damit auch kleine Modelle sie finden."""
-    networks = neural_networks.prompt_section()
-    return f"{AGENT_PROMPT}\n{networks}" if networks else AGENT_PROMPT
+    """AGENT_PROMPT plus die eigenen neuronalen Netze und Plugins, damit auch kleine Modelle sie finden."""
+    sections = [neural_networks.prompt_section(), plugins.prompt_section()]
+    extra = "\n".join(s for s in sections if s)
+    return f"{AGENT_PROMPT}\n{extra}" if extra else AGENT_PROMPT
 
 
 @dynamic_prompt
@@ -102,8 +104,8 @@ def build_agent(model: Any = None, checkpointer: Any = None, tools: Optional[lis
             reasoning=config.AGENT_REASONING,
         )
     if tools is None:
-        # Eingebaute Tools und eigene neuronale Netze. Für create_agent sind beide einfach Tools.
-        tools = TOOLS + neural_networks.tools()
+        # Eingebaute Tools, eigene neuronale Netze und Plugins. Für create_agent sind alle einfach Tools.
+        tools = TOOLS + neural_networks.tools() + plugins.tools()
     return create_agent(
         model=model,
         tools=tools,

@@ -1,0 +1,261 @@
+"""Plugins: Einlesen aus plugins/, Tool-Schema, Fehlerbehandlung, Aufruf durch den Agenten und die Beispiele."""
+import textwrap
+from pathlib import Path
+
+from langchain_core.messages import AIMessage
+
+from Agents import chat_agent, plugins
+from rag_chatpipline import config
+
+from test_agent_api import ScriptedModel
+
+BEGRUESSUNG = '''
+from Agents.plugins import Plugin
+
+from .helfer import GRUSS
+
+
+class Begruesung(Plugin):
+    name = "begruessen"
+    label = "Begrüßen"
+    description = "Begrüßt eine Person."
+    setups = 0
+
+    def setup(self):
+        type(self).setups += 1
+
+    def run(self, name: str, laut: bool = False) -> str:
+        """Begrüßt.
+
+        Args:
+            name: Name der Person.
+            laut: Begrüßung in Großbuchstaben.
+        """
+        if not name:
+            raise ValueError("Name fehlt")
+        text = f"{GRUSS} {name}"
+        return text.upper() if laut else text
+'''
+
+
+def write_plugin(root: Path, folder: str, code: str, **files: str) -> Path:
+    path = root / folder
+    path.mkdir(parents=True, exist_ok=True)
+    (path / "plugin.py").write_text(textwrap.dedent(code), encoding="utf-8")
+    for name, content in files.items():
+        (path / name).write_text(content, encoding="utf-8")
+    return path
+
+
+def test_discover_reports_ready_and_broken_plugins(workspace):
+    root = config.PLUGINS_DIR
+    write_plugin(root, "begruessung", BEGRUESSUNG, **{"helfer.py": 'GRUSS = "Hallo"\n'})
+    # zweites Plugin mit gleich benannter Hilfsdatei: darf sich nicht mit dem ersten vermischen
+    write_plugin(root, "abschied", BEGRUESSUNG.replace('"begruessen"', '"verabschieden"'), **{"helfer.py": 'GRUSS = "Tschüss"\n'})
+    write_plugin(root, "kaputt", "def oops(:\n")
+    write_plugin(root, "ohne_config", '''
+        from Agents.plugins import Plugin
+
+        class OhneConfig(Plugin):
+            name = "ohne_config"
+            description = "x"
+            required_files = ["config.json"]
+
+            def run(self) -> str:
+                return "x"
+    ''')
+    write_plugin(root, "belegt", '''
+        from Agents.plugins import Plugin
+
+        class Belegt(Plugin):
+            name = "read_file"
+            description = "x"
+
+            def run(self) -> str:
+                return "x"
+    ''')
+    write_plugin(root, "abgeschaltet", '''
+        from Agents.plugins import Plugin
+
+        class Abgeschaltet(Plugin):
+            name = "abgeschaltet"
+            description = "x"
+            enabled = False
+
+            def run(self) -> str:
+                return "x"
+    ''')
+    (root / "nur_ein_ordner").mkdir()
+
+    statuses = {s.folder: s for s in plugins.statuses()}
+    assert set(statuses) == {"begruessung", "abschied", "kaputt", "ohne_config", "belegt", "abgeschaltet"}
+    assert statuses["begruessung"].ready and statuses["abschied"].ready
+    assert "fehlerhaft" in statuses["kaputt"].message
+    assert "config.json" in statuses["ohne_config"].message
+    assert "vergeben" in statuses["belegt"].message
+    assert "ausgeschaltet" in statuses["abgeschaltet"].message
+
+    tools = {t.name: t for t in plugins.tools()}
+    assert set(tools) == {"begruessen", "verabschieden"}
+    assert tools["begruessen"].invoke({"name": "Alex"}) == "Hallo Alex"
+    assert tools["verabschieden"].invoke({"name": "Kim"}) == "Tschüss Kim"
+    assert plugins.labels()["begruessen"] == "Begrüßen"
+
+
+def test_plugin_names_may_not_shadow_networks(workspace):
+    from Agents import neural_networks
+
+    netz = config.NETWORKS_DIR / "netz"
+    netz.mkdir(parents=True)
+    (netz / "network.py").write_text(textwrap.dedent('''
+        from Agents.neural_networks import NeuralNetwork
+
+        class Netz(NeuralNetwork):
+            name = "gleicher_name"
+            description = "x"
+
+            def predict(self) -> str:
+                return "x"
+    '''), encoding="utf-8")
+    write_plugin(config.PLUGINS_DIR, "plugin", '''
+        from Agents.plugins import Plugin
+
+        class GleicherName(Plugin):
+            name = "gleicher_name"
+            description = "x"
+
+            def run(self) -> str:
+                return "x"
+    ''')
+
+    statuses = {s.folder: s for s in plugins.statuses()}
+    assert "vergeben" in statuses["plugin"].message
+
+
+def test_tool_schema_comes_from_run_signature_and_docstring(workspace):
+    write_plugin(config.PLUGINS_DIR, "begruessung", BEGRUESSUNG, **{"helfer.py": 'GRUSS = "Hallo"\n'})
+    tool = plugins.tools()[0]
+    schema = tool.tool_call_schema.model_json_schema()
+
+    assert tool.description == "Begrüßt eine Person."
+    assert schema["required"] == ["name"]
+    assert schema["properties"]["name"]["type"] == "string"
+    assert schema["properties"]["name"]["description"] == "Name der Person."
+    assert schema["properties"]["laut"]["default"] is False
+
+
+def test_errors_go_back_to_the_agent_and_setup_runs_once(workspace):
+    write_plugin(config.PLUGINS_DIR, "begruessung", BEGRUESSUNG, **{"helfer.py": 'GRUSS = "Hallo"\n'})
+    plugin = plugins.plugins()[0]
+
+    text, artifact = plugins.run(plugin, {"name": ""})
+    assert "fehlgeschlagen" in text and "Name fehlt" in text and artifact == {}
+    plugins.run(plugin, {"name": "Alex"})
+    assert type(plugin).setups == 1
+
+
+def test_plugin_result_with_image_is_shown_in_chat(workspace):
+    write_plugin(config.PLUGINS_DIR, "diagramm", '''
+        from Agents.plugins import Plugin, PluginResult
+
+        class Diagramm(Plugin):
+            name = "diagramm"
+            description = "Zeichnet ein Diagramm."
+
+            def run(self, datei: str) -> PluginResult:
+                """Args:
+                    datei: Pfad im Workspace.
+                """
+                quelle = self.workspace_file(datei)
+                bild = self.new_image_path()
+                bild.write_bytes(quelle.read_bytes())
+                return PluginResult("Diagramm erstellt.", bild)
+    ''')
+    (config.WORKSPACE_DIR / "Uploads" / "werte.png").write_bytes(b"\x89PNG")
+    plugin = plugins.plugins()[0]
+
+    text, artifact = plugins.run(plugin, {"datei": "Uploads/werte.png"})
+    assert text == "Diagramm erstellt."
+    assert (config.IMAGES_DIR / artifact["name"]).read_bytes() == b"\x89PNG"
+
+    text, artifact = plugins.run(plugin, {"datei": "../geheim.txt"})
+    assert "außerhalb" in text and artifact == {}
+
+
+def test_workspace_dir_rejects_escapes(workspace):
+    write_plugin(config.PLUGINS_DIR, "speichern", '''
+        from Agents.plugins import Plugin
+
+        class Speichern(Plugin):
+            name = "speichern"
+            description = "Speichert etwas im Workspace."
+
+            def run(self, ordner: str) -> str:
+                """Args:
+                    ordner: Ordnername im Workspace.
+                """
+                self.workspace_dir(ordner)
+                return "ok"
+    ''')
+    plugin = plugins.plugins()[0]
+
+    text, _ = plugins.run(plugin, {"ordner": "Berichte"})
+    assert text == "ok" and (config.WORKSPACE_DIR / "Berichte").is_dir()
+    text, _ = plugins.run(plugin, {"ordner": "../woanders"})
+    assert "fehlgeschlagen" in text and "kein einfacher Ordnername" in text
+
+
+def test_agent_calls_plugin_tool_and_sees_it_in_its_prompt(workspace, vector_store, monkeypatch):
+    monkeypatch.setattr(chat_agent.knowledge_base, "_vector_store", vector_store)
+    monkeypatch.setattr(chat_agent, "get_chat_model", lambda *args: None)
+    write_plugin(config.PLUGINS_DIR, "begruessung", BEGRUESSUNG, **{"helfer.py": 'GRUSS = "Hallo"\n'})
+    prompts = []
+
+    class Recorder(ScriptedModel):
+        def _generate(self, messages, *args, **kwargs):
+            prompts.append(messages[0].content)
+            return super()._generate(messages, *args, **kwargs)
+
+    model = Recorder(responses=[
+        AIMessage(content="", tool_calls=[{"name": "begruessen", "args": {"name": "Alex"}, "id": "p1"}]),
+        AIMessage(content="Hallo Alex, schön, dass du da bist."),
+    ])
+    events = list(chat_agent.chat_stream("Begrüße Alex", agent=chat_agent.build_agent(model=model)))
+
+    tool_end = next(e for e in events if e["event"] == "tool_end")
+    assert tool_end["name"] == "begruessen" and tool_end["output"] == "Hallo Alex"
+    assert events[-1]["result"]["text"] == "Hallo Alex, schön, dass du da bist."
+    assert "begruessen: Begrüßt eine Person." in prompts[0]
+    assert "Plugins (als Tools)" in prompts[0]
+
+
+def test_cli_lists_plugins_and_runs_one(workspace, capsys):
+    write_plugin(config.PLUGINS_DIR, "begruessung", BEGRUESSUNG, **{"helfer.py": 'GRUSS = "Hallo"\n'})
+
+    assert plugins.cli("begruessen", '{"name": "Kim", "laut": true}') == 0
+    output = capsys.readouterr().out
+    assert "begruessen" in output and "bereit" in output and "HALLO KIM" in output
+    assert plugins.cli("begruessen", '{"falsch": 1}') == 1
+
+
+def test_shipped_example_plugins_are_ready_and_run(workspace, monkeypatch):
+    """Die Beispiel-Plugins aus plugins/ müssen ohne Nacharbeit funktionieren."""
+    monkeypatch.setattr(config, "PLUGINS_DIR", config.ROOT / "plugins")
+    plugins.reset()
+
+    statuses = {s.folder: s for s in plugins.statuses()}
+    assert statuses["email_entwurf"].ready and statuses["vertrieb_leads"].ready
+
+    vertrieb = next(p for p in plugins.plugins() if p.name == "vertrieb_leads")
+    text, _ = plugins.run(vertrieb, {"aktion": "anlegen", "firma": "Müller GmbH", "quelle": "Messe"})
+    assert "Lead 1" in text
+    text, _ = plugins.run(vertrieb, {"aktion": "auflisten"})
+    assert "Müller GmbH" in text
+    text, _ = plugins.run(vertrieb, {"aktion": "abschliessen", "nummer": 1, "ergebnis": "gewonnen"})
+    assert "gewonnen" in text
+
+    email = next(p for p in plugins.plugins() if p.name == "email_entwurf")
+    text, _ = plugins.run(email, {"empfaenger": "kunde@firma.de", "betreff": "Angebot", "inhalt": "Guten Tag"})
+    assert "Emails/" in text
+    entwuerfe = list((config.WORKSPACE_DIR / "Emails").glob("*.eml"))
+    assert len(entwuerfe) == 1
