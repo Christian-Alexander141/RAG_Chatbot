@@ -15,6 +15,7 @@ FELDER = ["id", "datum", "firma", "kontakt", "email", "quelle", "notiz", "status
 class VertriebLeads(Plugin):
     name = "vertrieb_leads"
     label = "Vertriebs-Leads"
+    beispiele = ("Lege einen Lead für die Firma Müller an",)
     description = (
         "Verwaltet die Leads des Vertriebs in der Datei Vertrieb/leads.csv. Aktionen: "
         '"anlegen" (neuer Lead mit Firma, Kontakt, E-Mail-Adresse, Quelle und Notiz), '

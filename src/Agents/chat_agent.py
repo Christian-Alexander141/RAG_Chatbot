@@ -27,7 +27,7 @@ from langgraph.checkpoint.memory import InMemorySaver
 
 from rag_chatpipline import config, knowledge_base, ollama_models
 
-from . import document_lookup, image_agent, neural_networks, plugins, video_agent
+from . import document_lookup, feedback, image_agent, neural_networks, plugins, video_agent
 from .models import ModelChoice
 from .tools import TOOLS, retrieve_context
 
@@ -248,21 +248,25 @@ def _will_wissen(message: str) -> bool:
 
 
 def _herkunfts_anhang(text: str, message: str, documents: str, tool_messages: list[BaseMessage],
-                      hat_verlauf: bool) -> str:
+                      hat_verlauf: bool) -> tuple[str, bool]:
     """Fußzeile zur Herkunft der Antwort: die Quellen der Firmendokumente, oder der Hinweis, dass die
-    Antwort ohne Treffer aus Gesprächsverlauf bzw. internem Wissen des Modells stammt."""
+    Antwort ohne Treffer aus Gesprächsverlauf bzw. internem Wissen des Modells stammt.
+
+    Gibt (Fußzeile, aus_modellwissen) zurück. aus_modellwissen ist True, wenn die Antwort sich weder
+    auf Firmendokumente noch auf ein Werkzeug stützt — der Chatbot hat aus dem Modell geantwortet.
+    """
     quellen = _quellen_der_antwort(text, documents, tool_messages)
     if quellen:
         if re.search(r"(?im)^\s*Quellen?\s*:", text):
-            return ""  # der Writer hat die Quellen schon selbst aufgeführt
-        return "\n\nQuellen: " + "; ".join(quellen)
+            return "", False  # der Writer hat die Quellen schon selbst aufgeführt
+        return ("\n\nQuellen: " + "; ".join(quellen), False)
     if tool_messages or not _will_wissen(message):
-        return ""
+        return "", False
     if hat_verlauf:  # Rückfrage: Die Antwort kann aus dem Verlauf stammen, nicht erst aus dem Modell
         return ("\n\n(Antwort aus dem Gesprächsverlauf oder internen Wissen des Modells; in den "
-                "Firmendokumenten wurde nichts zur Frage gefunden.)")
+                "Firmendokumenten wurde nichts zur Frage gefunden.)", True)
     return ("\n\n(Antwort aus dem internen Wissen des Modells; in den Firmendokumenten wurde nichts "
-            "zur Frage gefunden.)")
+            "zur Frage gefunden.)", True)
 
 
 def seed_history(chat_id: str, exchanges: list[tuple[str, str]], agent: Any = None,
@@ -379,6 +383,7 @@ def chat_stream(message: str, chat_id: Optional[str] = None, agent: Any = None,
     chat_model = chat_model or get_chat_model(models.chat, models.agent)
     history = _histories.setdefault(chat_id, [])
     hat_verlauf = bool(history)  # gab es vor diesem Zug schon ein Gespräch?
+    abruf_fehler = False  # Wissensbasis nicht erreichbar? Dann ist "kein Treffer" keine Aussage.
     yield {"event": "start", "chat_id": chat_id}
 
     if video_agent.is_video_request(message):  # vor den Bildern: "Erstelle ein Video aus dem Bild"
@@ -401,6 +406,7 @@ def chat_stream(message: str, chat_id: Optional[str] = None, agent: Any = None,
         except Exception:
             logger.warning("Wissensbasis nicht verfügbar", exc_info=True)
             documents = ""
+            abruf_fehler = True
         yield {"event": "retrieval_end", "documents": documents}
         turn = yield from _run_tool_agent(message, chat_id, agent, TurnContext(documents, models, groups))
 
@@ -436,10 +442,15 @@ def chat_stream(message: str, chat_id: Optional[str] = None, agent: Any = None,
         history += [HumanMessage(message), AIMessage(text)]
         del history[:-MAX_HISTORY_MESSAGES]
 
-    anhang = _herkunfts_anhang(text, message, documents, tool_messages, hat_verlauf)
+    anhang, aus_modellwissen = _herkunfts_anhang(text, message, documents, tool_messages, hat_verlauf)
     if anhang:  # Herkunft der Antwort: Quellen der Dokumente oder Hinweis auf internes Wissen
         text += anhang
         yield {"event": "token", "text": anhang}
+    if aus_modellwissen and not hat_verlauf and not abruf_fehler:
+        # Erste Frage, die weder die Firmendokumente noch ein Werkzeug beantwortet hat: aus dem
+        # Modell geantwortet. Die Frage landet ohne Nutzername in der Liste der Wissenslücken
+        # (memory/wissensluecken.jsonl), die Auswertung zeigt --mode eval.
+        feedback.log_luecke(message)
 
     yield {"event": "done", "result": {"chat_id": chat_id, "text": text, "images": images, "videos": videos}}
 

@@ -9,10 +9,12 @@ Prototyp eines firmeninternen Chatbots, der lokal laufende Sprachmodelle über *
 - **Dokumentsuche ohne Modell:** „Gib mir die Reisekostenrichtlinie“ liefert direkt das Dokument als Link
 - **Werkzeug-Agent** auf Basis von LangChain (`create_agent`): durchsucht Dokumente und arbeitet mit Dateien, begrenzt auf den Ordner `workspace/` (Lesen, Schreiben ohne stilles Überschreiben, Auflisten, Suchen; kein Löschen)
 - **Eigene neuronale Netze** (z. B. CNN zur Handschrifterkennung, LSTM zur Kursprognose) als Tools des Werkzeug-Agenten: Ordner unter `networks/` anlegen, fertig. Anleitung: [docs/eigene-netze.md](docs/eigene-netze.md)
+- **Plugins (Automatisierungen)** als Werkzeuge des Agenten: E-Mail-Entwürfe, Vertriebs-Leads, Arbeitsverträge, Outlook-Mails — eigene Erweiterungen ohne KI-Wissen im Plugin selbst. Anleitung: [docs/plugins.md](docs/plugins.md)
 - **Bild-Agent** mit FLUX.2 [klein] 4B: „Erstelle ein Bild von …“ erzeugt lokal ein Bild und zeigt es im Chat
 - **Video-Agent** mit Kandinsky 6.0 Video Lite: „Erstelle ein Video von …“ oder „Animiere das Bild“ erzeugt lokal ein kurzes Video mit Ton
 - **Spracheingabe** mit Whisper large-v3-turbo: Frage über den Mikrofon-Knopf sprechen, die Erkennung läuft lokal
 - **Einstellungen pro Nutzer:** Sprach-, Bild- und Videomodelle für Chat und Agenten im Benutzermenü wählen
+- **Beispielfragen und Feedback:** Neue Chats beginnen mit klickbaren Beispielfragen (Dokument, Plugins, Bildwunsch), unter jeder neuen Antwort kann der Nutzer sie bewerten. Die Auswertung beider zeigt der Evaluations-Modus.
 - **Oberfläche** mit [Chainlit](https://github.com/Chainlit/chainlit), eingebunden in einen FastAPI-Server, mit Chat-Historie und Vorlesefunktion
 - **Installer** für Linux, WSL, macOS und Windows
 
@@ -82,7 +84,7 @@ Die Oberfläche läuft auf http://localhost:8000 (leitet nach `/ui`), die API-Do
 
 `main.py` nutzt automatisch das Python aus `.venv`, auch wenn es mit einem anderen Python gestartet wird (z. B. über den Run-Button der IDE). Ein vorheriges `source .venv/bin/activate` (Windows: `.venv\Scripts\activate`) ist nur für andere Befehle wie `pytest` nötig.
 
-Weitere Modi: `python main.py --mode chat --message "Hallo"` (eine Frage im Terminal), `--mode networks` (eigene neuronale Netze prüfen, siehe [docs/eigene-netze.md](docs/eigene-netze.md)), `--mode transcribe --file aufnahme.wav` (Audiodatei in Text umwandeln), `--mode frontend` bzw. `--mode all` (separates Node-Frontend unter `app/ai-chatbot`, falls vorhanden). Host und Port mit `--host` und `--port`.
+Weitere Modi: `python main.py --mode chat --message "Hallo"` (eine Frage im Terminal), `--mode networks` (eigene neuronale Netze prüfen, siehe [docs/eigene-netze.md](docs/eigene-netze.md)), `--mode plugins` (Plugins prüfen und direkt aufrufen, siehe [docs/plugins.md](docs/plugins.md)), `--mode transcribe --file aufnahme.wav` (Audiodatei in Text umwandeln), `--mode eval` (Antwortqualität messen, Fragenkatalog in `eval/fragen.json`; mit `--args '{"statistik": true}'` nur Nutzerfeedback und Wissenslücken ausgeben), `--mode frontend` bzw. `--mode all` (separates Node-Frontend unter `app/ai-chatbot`, falls vorhanden). Host und Port mit `--host` und `--port`.
 
 ## So arbeitet der Chatbot
 
@@ -135,9 +137,22 @@ python main.py --mode networks --network handschrift_erkennen --args '{"bild": "
 
 Die ausführliche Anleitung mit Vorlage, Referenz, Beispielen und Fehlerbehebung steht in **[docs/eigene-netze.md](docs/eigene-netze.md)**.
 
+## Plugins (Automatisierungen)
+
+Plugins erweitern den Chatbot um feste Aufgaben, ganz ohne eigenes KI-Wissen im Plugin: eine E-Mail als Entwurf ablegen, einen Lead erfassen, Arbeitsverträge vorlesen, Outlook-Mails zusammenfassen. Das Sprachmodell (der Werkzeug-Agent) entscheidet anhand der Beschreibung, wann es ein Plugin aufruft, und übergibt die Werte — das Plugin selbst ist normale Python-Logik. So lassen sich Firmenabläufe anbinden, ohne den Chatbot zu ändern. Die Anleitung für eigene Plugins steht in **[docs/plugins.md](docs/plugins.md)**.
+
+- **Nutzen im Chat:** einfach darum bitten („Lege einen Lead für die Firma Müller an“) oder das **Puzzle-Symbol** neben dem Zahnrad wählen. Es öffnet ein Menü der verfügbaren Plugins; hinter jedem steht ein Formular für die Werte. **OK** schickt die Werte als Nachricht an den Chat, **Abbrechen** verwirft sie — bis dahin bleibt der Chat verdeckt.
+- **Beispielfragen:** Neue Chats beginnen mit klickbaren Beispielen: je eines je aktivem Plugin (Attribut `beispiele` der Plugin-Klasse), dazu ein Dokument aus der Wissensbasis und, wenn ein Bildmodell installiert ist, ein Bildwunsch. Ein Klick stellt die Frage.
+- **An- und abschalten:** Im Dialog *Einstellungen* steht ein Schalter je Plugin (Abschnitt [Einstellungen](#einstellungen)). Die Wahl gilt für alle Nutzer, ändern dürfen sie nur Admins (mit AD-Anmeldung). Abgeschaltete Plugins bekommt der Agent gar nicht erst.
+- **Zugriff je Rolle:** Das Attribut `groups` beschränkt ein Plugin auf AD-Gruppen. Das Beispiel-Plugin `arbeitsvertraege` lesen nur Mitglieder der Gruppe *HR* — mit AD-Anmeldung. Ohne AD gilt keine Einschränkung, dann darf jeder.
+- **Beispiel-Plugins** liegen bei: `email_entwurf` (E-Mail als .eml-Datei im Workspace, gesendet wird nichts), `vertrieb_leads` (Leads in einer CSV-Tabelle anlegen, auflisten, abschließen), `arbeitsvertraege` (Verträge vorlesen, nur Gruppe HR) und `outlook_mails` (neueste E-Mails des angemeldeten Nutzers vom Exchange-Server vorlesen; der Zugang liegt in `zugang.json` im Plugin-Ordner, Vorlage `zugang.beispiel.json`, und gehört nicht ins Repository).
+- **Prüfen:** `python main.py --mode plugins` listet alle Plugins mit Status, `--plugin NAME --args JSON` ruft eins direkt auf — ohne Sprachmodell, zum Testen.
+
 ## Bedienung
 
 - **Antworten** erscheinen Wort für Wort. Darüber zeigt die Oberfläche die Arbeitsschritte (Wissensbasis, Tool-Aufrufe, Bild-Agent, Antwort formulieren). Bei Bildern steht dort auch der Prompt, den der Bild-Agent geschrieben hat.
+- **Beispielfragen:** Ein neuer Chat beginnt mit klickbaren Beispielen (Dokument aus der Wissensbasis, Plugins, Bildwunsch). Ein Klick stellt die Frage sofort.
+- **Feedback:** Unter jeder neuen Antwort stehen die Knöpfe *Gut* und *Nicht gut*. Bei *Nicht gut* gehört eine kurze Begründung dazu (Pflicht) — erst sie macht das Feedback auswertbar. Gespeichert wird ohne Nutzernamen in `memory/feedback.jsonl`; die Auswertung zeigt `python main.py --mode eval --args '{"statistik": true}'`.
 - **Einstellungen** (Benutzermenü oben rechts oder Zahnrad neben dem Eingabefeld): Chat-Modell, Werkzeug-Agent, Bild-Agent und Bildmodell wählen. Mehr dazu unter [Einstellungen](#einstellungen).
 - **Wissensquellen** (rechte Seitenleiste): Dokumente hochladen, per Klick auf den Namen öffnen und entfernen. Alternativ eine Datei an eine Nachricht anhängen. Mit der [Anmeldung mit Active Directory](#anmeldung-mit-active-directory-optional) darf jeder hochladen, löschen und vorhandene Dokumente ersetzen dürfen nur Admins.
 - **Angehängte Bilder** und andere Dateien, die keine Dokumente sind, landen in `workspace/Uploads/`. Der Agent erfährt ihren Pfad und kann sie an eigene neuronale Netze oder den Video-Agenten geben („Welche Ziffer steht auf dem Bild?“, „Mach daraus ein Video“).
@@ -167,6 +182,7 @@ Die ausführliche Anleitung mit Vorlage, Referenz, Beispielen und Fehlerbehebung
 - **Gesprächsverlauf:** Ein Wechsel des Agent-Modells mitten im Chat behält den Verlauf.
 - **Embedding-Modell:** Es gehört zur gemeinsamen Wissensbasis und gilt deshalb für **alle** Nutzer (gespeichert in `memory/app_settings.json`). Jedes Embedding-Modell hat in Qdrant eine eigene Sammlung. Beim Wechsel liest die App die Dokumente aus dem Dokumentenordner mit dem neuen Modell ein, eine Meldung im Chat zeigt Beginn und Ende. Wechselt man zu einem früher genutzten Modell zurück, werden nur die inzwischen hinzugekommenen Dokumente eingelesen. Ist das eingestellte Modell nicht installiert und wurde noch keins gewählt, nimmt die App das erste installierte Embedding-Modell.
 - **Menüpunkt:** Chainlit bietet im Benutzermenü keine eigenen Einträge an. Den Punkt *Einstellungen* fügt `src/ui/public/user_menu_settings.js` ein. Fehlt er nach einem Chainlit-Update, öffnet das Zahnrad neben dem Eingabefeld denselben Dialog.
+- **Plugins:** Der Dialog führt außerdem jedes verfügbare Plugin mit einem Schalter (siehe [Plugins](#plugins-automatisierungen)). Die Wahl gilt für alle Nutzer, ändern dürfen sie nur Admins (mit AD-Anmeldung); abgeschaltete Plugins ruft der Agent nie auf. Plugins mit Gruppen-Einschränkung nennt der Schalter mit ihren Gruppen.
 
 Die REST-API (`POST /chat`) nutzt immer die Standardmodelle aus der Konfiguration.
 
@@ -321,6 +337,7 @@ Die Modelle sind Standardwerte. Jeder Nutzer kann Chat-, Agent-, Bild- und Video
 |---|---|
 | `POST /chat` `{message, chatId?}` | Agent-Antwort `{text, chatId, images[], videos[]}` (`/rag` ist ein Alias) |
 | `POST /transcribe` (Datei im Feld `file`) | Spracheingabe: Audiodatei in Text umwandeln `{text}` |
+| `POST /feedback` `{rating, question?, answer?, reason?, chatId?}` | Bewertung einer Antwort speichern (Knöpfe der Oberfläche); `rating` ist `gut` oder `schlecht`, bei `schlecht` ist `reason` Pflicht |
 | `GET /documents`, `POST /documents`, `DELETE /documents/{name}` | Wissensbasis verwalten; mit AD-Anmeldung löschen (`403`) und ersetzen (`409`) nur Admins |
 | `GET /images/{name}` | erzeugte Bilder |
 | `GET /videos/{name}` | erzeugte Videos |
@@ -349,18 +366,21 @@ Alles, was zur Laufzeit entsteht, steht in `.gitignore` und landet nicht im Repo
 |---|---|
 | `.venv/` | virtuelle Python-Umgebung (vom Installer) |
 | `models/` | Bildmodelle, unter `models/video/` die Videomodelle, unter `models/speech/` das Spracherkennungsmodell (vom Installer) |
-| `memory/` | Chat-Historie (`chainlit.db`), Vektordatenbank (`qdrant/`, eine Sammlung je Embedding-Modell), Nutzereinstellungen (`user_settings.json`), Einstellungen für alle (`app_settings.json`) |
+| `memory/` | Chat-Historie (`chainlit.db`), Vektordatenbank (`qdrant/`, eine Sammlung je Embedding-Modell), Nutzereinstellungen (`user_settings.json`), Einstellungen für alle (`app_settings.json`), Feedback (`feedback.jsonl`) und Wissenslücken (`wissensluecken.jsonl`) |
 | `workspace/` | hochgeladene Dokumente (`Dateien/`), angehängte Bilder und andere Dateien (`Uploads/`), erzeugte Bilder (`AIbilder/`) und Videos (`AIvideos/`), Dateien des Agenten |
 | `networks/*/daten/`, `networks/**/*.pt` | Trainingsdaten und Gewichte der eigenen Netze (entstehen mit `train.py`; der Code der Netze gehört ins Repository) |
 
 ## Struktur
 
-- `main.py`: Startpunkt (`--mode backend|chat|frontend|all|networks|transcribe|ad`)
+- `main.py`: Startpunkt (`--mode backend|chat|frontend|all|networks|plugins|eval|transcribe|ad`)
 - `install.py`, `install.sh`, `install.bat`: Installer (Logik in `install.py`, die beiden anderen sind Starter)
 - `pyproject.toml`: Abhängigkeiten (Extras `dev`, `image` und `ad`)
 - `src/Agents/`
   - `chat_agent.py`: Ablauf einer Nachricht, Werkzeug-Agent und Chat-Modell
   - `document_lookup.py`: Dokumentsuche (Dokumentanfragen erkennen, Dateinamen abgleichen)
+  - `plugins.py`: Plugins als Agent-Werkzeuge (Ordner `plugins/` einlesen, An-/Abschalten, Gruppen-Beschränkung)
+  - `feedback.py`: Feedback und Wissenslücken speichern (`memory/feedback.jsonl`, `memory/wissensluecken.jsonl`)
+  - `evaluate.py`: Antwortqualität messen (`--mode eval`), Nutzerfeedback und Wissenslücken auswerten
   - `image_agent.py`: Bild-Agent (Erkennen von Bildwünschen, Prompt schreiben, Bild erzeugen)
   - `image_backend.py`: FLUX über diffusers, Modelldownload, Platzhalter
   - `video_agent.py`: Video-Agent (Erkennen von Videowünschen, Startbild, Prompt schreiben, Video erzeugen)
@@ -371,13 +391,15 @@ Alles, was zur Laufzeit entsteht, steht in `.gitignore` und landet nicht im Repo
   - `models.py`: Modellwahl und Liste der lokalen Ollama-Modelle
 - `src/rag_chatpipline/`: `api_server.py` (FastAPI), `knowledge_base.py` (Qdrant, hybride Suche), `bm25.py`, `config.py`, `ad_auth.py` (Anmeldung mit Active Directory)
 - `src/ui/`: Chainlit-Oberfläche
-  - `chainlit_app.py`, `history_db.py` (Chat-Historie), `user_settings.py` (Einstellungen pro Nutzer)
+  - `chainlit_app.py`, `history_db.py` (Chat-Historie), `user_settings.py` (Einstellungen pro Nutzer), `example_questions.py` (Beispielfragen der Chips), `documents_panel.py` (Seitenleiste Wissensquellen)
   - `.chainlit/config.toml`
-  - `public/user_menu_settings.js` (Menüpunkt *Einstellungen*, Feld *Benutzername* auf der Anmeldeseite), `public/elements/` (`SpeakButton.jsx`, `DocumentsPanel.jsx`)
+  - `public/user_menu_settings.js` (Menüpunkt *Einstellungen*, Feld *Benutzername* auf der Anmeldeseite), `public/plugins_menu.js` (Plugin-Menü, Puzzle- und Buch-Symbol), `public/elements/` (`SpeakButton.jsx`, `FeedbackButtons.jsx`, `ExampleChips.jsx`, `DocumentsPanel.jsx`)
 - `networks/`: eigene neuronale Netze, je Netz ein Ordner mit `network.py`
   - `handschrift/`: CNN zur Handschrifterkennung (MNIST), `aktienkurs/`: LSTM zur Kursprognose, `aktienkurs_ohlcv/`: Kerzen-LSTM zur Kursprognose (nach Stock-Market-Prediction-Model)
+- `plugins/`: eigene Plugins (Automatisierungen), je Plugin ein Ordner mit `plugin.py`; Beispiele: `email_entwurf/`, `vertrieb_leads/`, `arbeitsvertraege/` (nur Gruppe HR), `outlook_mails/` (Zugang in `zugang.json`, nicht im Repository)
+- `eval/fragen.json`: Fragenkatalog des Evaluations-Modus (`--mode eval`), gehört mit echten Firmenfragen gefüllt
 - `tests/`
-- `docs/`: Anleitung für eigene Netze (`eigene-netze.md`), Ablaufdiagramm (`ablauf.drawio`), `images/` mit Screenshots und Diagramm für diese README
+- `docs/`: Anleitungen für eigene Plugins (`plugins.md`) und eigene Netze (`eigene-netze.md`), Ablaufdiagramm (`ablauf.drawio`), `images/` mit Screenshots und Diagramm für diese README
 
 ## Fehlerbehebung
 
@@ -401,6 +423,8 @@ Alles, was zur Laufzeit entsteht, steht in `.gitignore` und landet nicht im Repo
 | „Zu wenig freier Arbeitsspeicher für Kandinsky…“ im Chat | Der Textencoder braucht beim Laden etwa 25 GB freien Arbeitsspeicher. Andere Programme schließen; auf Rechnern mit 32 GB RAM wird es knapp. |
 | „Der Textencoder hat in float16 ungültige Werte geliefert“ | Die GPU kann kein bfloat16 (z. B. GTX 10xx) und das Modell rechnet in float16 nicht sauber. Anderes Videomodell wählen. |
 | Eigenes Netz erscheint nicht oder wird nicht aufgerufen | `python main.py --mode networks` zeigt den Grund (fehlende Gewichte, Fehler in `network.py`, …). Nach Änderungen den Chatbot neu starten. Siehe [docs/eigene-netze.md](docs/eigene-netze.md#12-fehlerbehebung). |
+| Plugin fehlt im Menü oder wird nicht aufgerufen | `python main.py --mode plugins` zeigt den Grund: in den Einstellungen abgeschaltet, Nutzer nicht in der Gruppe, `zugang.json` fehlt im Plugin-Ordner oder `plugin.py` ist fehlerhaft. Siehe [docs/plugins.md](docs/plugins.md). |
+| Feedback-Knöpfe fehlen | Sie stehen nur an neuen Antworten — in wieder geöffneten alten Chats nicht (wie das Vorlesen). |
 | Anmeldeseite meldet „Anmeldung fehlgeschlagen“ | `python main.py --mode ad --user NAME` zeigt den Grund. Nach 5 Fehlversuchen nimmt der Chatbot den Namen 15 Minuten lang nicht an, ein Neustart des Chatbots hebt das auf. |
 | `AD-Anmeldung: …` beim Start | `AD_ENABLED=true`, aber `AD_SERVER`, `AD_DOMAIN`, das Dienstkonto oder das Paket ldap3 fehlen (`./install.sh --ad`). |
 | „Dein Zugang lässt sich gerade nicht prüfen“ im Chat, niemand kommt mehr hinein | Das AD antwortet nicht oder lehnt das Dienstkonto ab (Passwort geändert oder abgelaufen, Konto gesperrt). Der Grund steht im Log des Servers, `python main.py --mode ad` prüft das Dienstkonto. |
@@ -410,6 +434,14 @@ Alles, was zur Laufzeit entsteht, steht in `.gitignore` und landet nicht im Repo
 | In den Einstellungen fehlen Modelle | Ollama läuft nicht oder das Modell ist ein Cloud- bzw. Embedding-Modell. Für den Werkzeug-Agenten erscheinen nur Modelle mit Tool-Calling. |
 
 ## Änderungen
+
+**13.12.2026**
+
+- **Plugins (Automatisierungen):** Eigene Erweiterungen als Werkzeuge des Agenten — je Plugin ein Ordner unter `plugins/` mit `plugin.py` und einer Klasse, die von `Plugin` erbt (Anleitung: [docs/plugins.md](docs/plugins.md)). Vier Beispiele: `email_entwurf` (E-Mail als .eml im Workspace), `vertrieb_leads` (Leads in einer CSV-Tabelle), `arbeitsvertraege` (Verträge vorlesen, nur Gruppe HR) und `outlook_mails` (neueste E-Mails des angemeldeten Nutzers vom Exchange-Server; Zugang in `zugang.json` im Plugin-Ordner, nicht im Repository). In der Oberfläche: Das Puzzle-Symbol neben dem Zahnrad öffnet ein Menü mit Formular je Plugin, die Einstellungen schalten Plugins für alle an und ab (nur Admins), das Attribut `groups` beschränkt Plugins auf AD-Gruppen — ohne AD darf jeder. Neuer Modus `python main.py --mode plugins` zum Prüfen und direkten Aufrufen.
+- **Beispielfragen (Chips):** Neue Chats beginnen mit klickbaren Beispielfragen: je eines je aktivem Plugin (neues Attribut `beispiele`), ein Dokument aus der Wissensbasis und, wenn ein Bildmodell installiert ist, ein Bildwunsch. Ein Klick legt die Frage ins Eingabefeld und schickt sie ab.
+- **Feedback-Knöpfe:** Unter jeder neuen Antwort stehen *Gut* und *Nicht gut*; bei *Nicht gut* ist eine kurze Begründung Pflicht. Neuer Endpunkt `POST /feedback`, gespeichert wird ohne Nutzernamen in `memory/feedback.jsonl`.
+- **Wissenslücken:** Erstfragen, die kein Dokument und kein Werkzeug beantwortet haben (Antwort aus dem internen Wissen des Modells), landen ohne Nutzername in `memory/wissensluecken.jsonl`. Wer die Liste durchgeht, sieht, welche Dokumente fehlen.
+- **Auswertung:** `python main.py --mode eval --args '{"statistik": true}'` zeigt Nutzerfeedback und Wissenslücken an; der normale Eval-Lauf druckt die Auswertung mit und protokolliert seine eigenen Testfragen nicht als Wissenslücken.
 
 **27.11.2026**
 

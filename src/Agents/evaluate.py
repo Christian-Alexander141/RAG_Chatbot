@@ -21,7 +21,7 @@ from typing import Optional
 
 from rag_chatpipline import config
 
-from . import chat_agent
+from . import chat_agent, feedback
 from .models import ModelChoice
 
 logger = logging.getLogger(__name__)
@@ -56,12 +56,48 @@ def stichwort_anteil(antwort: str, erwarten: list[str]) -> tuple[float, list[str
     return anteil, gefunden, fehlend
 
 
+def statistik() -> None:
+    """Nutzerfeedback und Wissenslücken ausgeben (gesammelt in memory/, siehe Agents/feedback.py).
+
+    Das echte Nutzerfeedback zeigt, wo der Chatbot schwach ist; die Wissenslücken zeigen, welche
+    Fragen ohne Treffer in den Firmendokumenten blieben und darum aus dem Modellwissen beantwortet
+    wurden — meist fehlt dort ein Dokument.
+    """
+    eintraege = feedback.lade_feedback()
+    print(f"\n=== Nutzerfeedback (memory/{feedback.FEEDBACK_DATEI}) ===")
+    if not eintraege:
+        print("  Noch keins. Die Knöpfe unter den Antworten füllen diese Liste.")
+    else:
+        schlecht = [e for e in eintraege if str(e.get("bewertung")) == "schlecht"]
+        print(f"  {len(eintraege) - len(schlecht)} gute, {len(schlecht)} kritische Bewertungen")
+        for eintrag in schlecht[-20:]:  # die jüngsten kritischen: Frage und Begründung
+            print(f"  [{eintrag.get('zeit', '?')}] {eintrag.get('frage', '')}")
+            print(f"      Grund: {eintrag.get('grund', '')}")
+    luecken = feedback.lade_luecken()
+    print(f"\n=== Wissenslücken (memory/{feedback.LUCKEN_DATEI}) ===")
+    if not luecken:
+        print("  Noch keine protokollierten Fragen ohne Treffer.")
+        return
+    print("  Diese Fragen beantwortete der Chatbot aus dem Modellwissen. Was fehlt in der Wissensbasis?")
+    haeufigkeit: dict[str, int] = {}
+    for eintrag in luecken:
+        frage = str(eintrag.get("frage", "")).strip()
+        if frage:
+            haeufigkeit[frage] = haeufigkeit.get(frage, 0) + 1
+    for frage, anzahl in sorted(haeufigkeit.items(), key=lambda item: (-item[1], item[0]))[:20]:
+        print(f"  {anzahl}x  {frage}")
+
+
 def cli(arguments: str = "{}") -> int:
-    """Führt den Vergleich aus. arguments: JSON mit "datei" (Fragenkatalog) und "writer" (Modellnamen)."""
+    """Führt den Vergleich aus. arguments: JSON mit "datei" (Fragenkatalog), "writer" (Modellnamen)
+    und "statistik" (wahr: nur Nutzerfeedback und Wissenslücken ausgeben, ohne Fragen zu stellen)."""
     try:
         arg = json.loads(arguments or "{}")
     except json.JSONDecodeError as exc:
         raise SystemExit(f"Ungültige Argumente {arguments!r}: {exc}") from exc
+    if arg.get("statistik"):
+        statistik()
+        return 0
     fragen = lade_fragen(arg.get("datei"))
     writer_namen: list[Optional[str]] = arg.get("writer") or [None]  # None = eingestellter Writer
     if not isinstance(writer_namen, list) or not writer_namen:
@@ -69,6 +105,9 @@ def cli(arguments: str = "{}") -> int:
 
     auswahl = ModelChoice.defaults()
     agent = chat_agent.get_agent(auswahl.agent)
+    # Die Fragen hier sind Testfragen, keine echten Nutzerfragen: Sie dürfen die Liste der
+    # Wissenslücken nicht füllen.
+    feedback.protokolliere_luecken = False
     ergebnisse = []
     for name in writer_namen:
         writer_modell = chat_agent.build_chat_model(name, auswahl.agent) if name else None
@@ -97,4 +136,5 @@ def cli(arguments: str = "{}") -> int:
     print("\n=== Vergleich ===")
     for label, gesamt, mittel in sorted(ergebnisse, key=lambda e: -e[1]):
         print(f"  {gesamt:5.0%}  {mittel:4.1f} s/ Frage  {label}")
+    statistik()  # und noch das Feedback der echten Nutzer samt Wissenslücken
     return 0

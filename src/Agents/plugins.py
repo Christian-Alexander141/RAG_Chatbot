@@ -74,6 +74,9 @@ class Plugin:
     name: str = ""
     #: Anzeige in der Oberfläche, z. B. "E-Mail-Entwurf". Leer = name.
     label: str = ""
+    #: Beispielfragen, die der Chatstart als klickbare Chips anbietet, z. B. ("Fasse meine Mails zusammen",).
+    #: Leer = dieses Plugin schlägt keine Beispiele vor.
+    beispiele: Sequence[str] = ()
     #: Wofür das Plugin da ist und wann es genutzt werden soll. Das liest das Sprachmodell.
     description: str = ""
     #: Dateien im Plugin-Ordner, ohne die das Plugin nicht angeboten wird, z. B. ["config.json"].

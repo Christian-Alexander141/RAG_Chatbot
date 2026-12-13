@@ -9,6 +9,8 @@
   Der Agent bekommt die Pfade mitgeteilt, damit eigene neuronale Netze oder der Video-Agent sie nutzen können.
 - Spracheingabe: Mikrofon-Knopf neben dem Eingabefeld. Die Aufnahme wird lokal mit Whisper in Text umgewandelt
   und dann wie eine getippte Nachricht beantwortet.
+- Beispielfragen (Chips) unter der Begrüßung eines neuen Chats: Ein Klick stellt die Frage. Unter jeder
+  neuen Antwort stehen Feedback-Knöpfe, deren Auswertung der Evaluations-Modus zeigt (--mode eval).
 - Anmeldung: ohne Login (Nutzer "lokal" oder aus dem Header eines Reverse-Proxys) oder, mit AD_ENABLED=true,
   über eine Anmeldeseite mit dem Konto aus dem Active Directory. Dann wird vor jeder Aktion geprüft, ob das Konto
   noch Zugang hat, und nur Admins wählen das Embedding-Modell, schalten Plugins für alle an und ab und löschen
@@ -29,6 +31,7 @@ from chainlit.input_widget import Select, Switch
 from chainlit.types import InputAudioChunk, ThreadDict
 
 import user_settings
+import example_questions
 from Agents import neural_networks, plugins, speech
 from Agents.chat_agent import chat_stream, reset_agents, seed_history
 from Agents.models import ModelChoice, image_models, language_models, video_models
@@ -275,7 +278,14 @@ async def start() -> None:
     if mine:
         text += ("\n- **Automatisierungen (Plugins):** " + ", ".join(mine)
                  + ". Einfach im Chat darum bitten, z. B. „Leg einen Lead für die Firma Müller an“.")
-    await cl.Message(text).send()  # Wissensquellen öffnet das Buch-Symbol neben dem Eingabefeld
+    # Beispielfragen als Chips: richten sich nach dem, was eingerichtet ist (Dokumente, Plugins, Bildmodell)
+    beispiele = await cl.make_async(example_questions.build)(groups)
+    welcome = cl.Message(text)
+    if beispiele:
+        welcome.elements = [cl.CustomElement(name="ExampleChips",
+                                            props={"questions": beispiele, "chatId": cl.context.session.thread_id},
+                                            display="inline")]
+    await welcome.send()  # Wissensquellen öffnet das Buch-Symbol neben dem Eingabefeld
 
 
 @cl.on_chat_resume
@@ -344,7 +354,7 @@ async def on_message(message: cl.Message) -> None:
     if attachments:  # So weiß der Agent, unter welchem Pfad er die Dateien an Tools übergeben kann.
         text += "\n\n[Angehängte Dateien im Workspace: " + ", ".join(f"`{p}`" for p in attachments) + "]"
     cl.user_session.set("thread_named", True)  # Chainlit benennt den Chat nach der ersten getippten Nachricht
-    await _answer(text)
+    await _answer(text, question=message.content.strip())
 
 
 # === Spracheingabe ===
@@ -405,8 +415,12 @@ async def audio_end() -> None:
         await cl.context.emitter.task_end()
 
 
-async def _answer(text: str) -> None:
-    """Beantwortet eine Nachricht: Ereignisse des Agenten als Arbeitsschritte anzeigen, Antwort streamen."""
+async def _answer(text: str, question: Optional[str] = None) -> None:
+    """Beantwortet eine Nachricht: Ereignisse des Agenten als Arbeitsschritte anzeigen, Antwort streamen.
+
+    question ist die Nachricht des Nutzers ohne die ergänzten Anhänge — sie gehört zum Feedback zur Antwort.
+    """
+    frage = (question or text).strip()
     answer = cl.Message(content="")
     steps: dict[str, cl.Step] = {}
     current: Optional[cl.Step] = None
@@ -471,6 +485,14 @@ async def _answer(text: str) -> None:
         + "".join(f"\n\n![Bild](/images/{name})" for name in result["images"])
         + "".join(f"\n\n[🎬 Video öffnen](/videos/{name})" for name in result.get("videos", []))
     )
-    answer.elements = [cl.CustomElement(name="SpeakButton", props={"text": result["text"]}, display="inline")]
+    # Feedback-Knöpfe unter der Antwort: Frage und Antwort mitgeben, damit sich die Bewertung ohne den
+    # Chat auswerten lässt. In wieder geöffneten alten Chats fehlen die Knöpfe (wie das Vorlesen).
+    answer.elements = [
+        cl.CustomElement(name="SpeakButton", props={"text": result["text"]}, display="inline"),
+        cl.CustomElement(name="FeedbackButtons",
+                         props={"question": frage, "answer": result["text"],
+                                "chatId": cl.context.session.thread_id},
+                         display="inline"),
+    ]
     answer.elements += [cl.Video(name=name, url=f"/videos/{name}", display="inline") for name in result.get("videos", [])]
     await answer.send()

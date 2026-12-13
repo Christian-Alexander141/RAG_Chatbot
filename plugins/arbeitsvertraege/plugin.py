@@ -10,6 +10,7 @@ from Agents.plugins import Plugin
 class Arbeitsvertraege(Plugin):
     name = "arbeitsvertraege"
     label = "Arbeitsverträge"
+    beispiele = ("Lies die vorhandenen Arbeitsverträge vor",)
     description = (
         "Liest Arbeitsverträge aus dem Ordner Vertraege des Workspace vor. Nutze dieses Plugin, wenn "
         "der Nutzer etwas aus einem Arbeitsvertrag wissen möchte, z. B. Kündigungsfrist, Gehalt "

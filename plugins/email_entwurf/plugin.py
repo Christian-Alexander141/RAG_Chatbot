@@ -14,6 +14,7 @@ from Agents.plugins import Plugin
 class EmailEntwurf(Plugin):
     name = "email_entwurf"
     label = "E-Mail-Entwurf"
+    beispiele = ("Entwirf eine E-Mail mit dem Betreff Angebot",)
     description = (
         "Legt eine E-Mail als Entwurf (.eml-Datei) im Ordner Emails des Workspace ab. Nutze dieses Plugin, "
         "wenn der Nutzer eine E-Mail schreiben, entwerfen oder vorbereiten möchte. Gesendet wird nichts."

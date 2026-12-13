@@ -208,6 +208,16 @@ class PluginInfo(BaseModel):
     arguments: list[PluginArgument]
 
 
+class FeedbackRequest(BaseModel):
+    """Bewertung einer Antwort über die Knöpfe unter der Antwort (Oberfläche)."""
+
+    rating: str  # "gut" oder "schlecht"
+    question: str = ""
+    answer: str = ""
+    reason: str = ""  # bei "schlecht" Pflicht: Was hat nicht gepasst?
+    chatId: str = ""
+
+
 @app.get("/health")
 def health() -> dict[str, str]:
     return {"status": "ok"}
@@ -288,6 +298,26 @@ def list_plugins(request: Request) -> list[PluginInfo]:
         infos.append(PluginInfo(name=plugin.name, label=plugin.label, description=plugin.description,
                                 arguments=arguments))
     return infos
+
+
+@app.post("/feedback")
+def save_feedback(payload: FeedbackRequest) -> dict[str, str]:
+    """Speichert die Bewertung einer Antwort (Knöpfe unter der Antwort in der Oberfläche).
+
+    Bei "schlecht" gehört eine Begründung dazu — erst sie macht das Feedback auswertbar. Gespeichert
+    wird ohne Nutzernamen in memory/feedback.jsonl; die Auswertung zeigt der Evaluations-Modus
+    (python main.py --mode eval). Mit AD-Anmeldung gilt wie beim Chat: nur angemeldete Konten.
+    """
+    from Agents import feedback
+
+    bewertung = payload.rating.strip().lower()
+    if bewertung not in ("gut", "schlecht"):
+        raise HTTPException(status_code=422, detail='Die Bewertung muss "gut" oder "schlecht" sein.')
+    if bewertung == "schlecht" and not payload.reason.strip():
+        raise HTTPException(status_code=422, detail="Bitte kurz schreiben, was nicht gepasst hat.")
+    feedback.log_feedback(bewertung, payload.question.strip()[:10000], payload.answer.strip()[:20000],
+                          payload.reason.strip()[:2000], payload.chatId.strip()[:100])
+    return {"status": "ok"}
 
 
 @app.get("/documents", response_model=list[DocumentInfo])

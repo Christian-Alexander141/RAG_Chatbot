@@ -180,6 +180,7 @@ def _als_text(mails: list[dict]) -> str:
 class OutlookMails(Plugin):
     name = "outlook_mails"
     label = "Outlook-Mails"
+    beispiele = ("Fasse meine neuesten Mails zusammen",)
     description = (
         "Liest die neuesten E-Mails aus dem Outlook-Postfach des angemeldeten Nutzers vor "
         "(Posteingang, Exchange-Server). Nutze dieses Plugin, wenn der Nutzer seine E-Mails "

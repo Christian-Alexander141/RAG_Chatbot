@@ -179,6 +179,7 @@ das Plugin selbst; unter den Arbeitsschritten erscheint der `label`-Name.
 |---|---|---|
 | `name` | ja | Tool-Name im Chat, nur a-z, 0-9 und `_`, beginnt mit Buchstabe. |
 | `label` | nein | Anzeigename in der Oberfläche. Leer = `name`. |
+| `beispiele` | nein | Beispielfragen, die der Chatstart als klickbare Chips anbietet, z. B. `("Fasse meine Mails zusammen",)`. Leer = keine. |
 | `description` | ja | Wofür das Plugin da ist und wann der Agent es aufrufen soll. |
 | `required_files` | nein | Dateien im Plugin-Ordner, ohne die das Plugin nicht angeboten wird. |
 | `enabled` | nein | `False` = Plugin wird nicht angeboten (Abschalten im Code). Ohne Codeänderung geht das auch in der Oberfläche, siehe Abschnitt 7. |
