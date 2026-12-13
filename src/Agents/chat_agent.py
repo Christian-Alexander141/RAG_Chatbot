@@ -8,10 +8,14 @@
 - Eigene neuronale Netze (networks/, siehe docs/eigene-netze.md) bekommt der Werkzeug-Agent als zusätzliche Tools.
 - Plugins (plugins/, siehe docs/plugins.md) ebenso: Erweiterungen wie E-Mail- oder Vertriebsautomatisierung.
 - Dokumentanfragen ("Gib mir die Reisekostenrichtlinie") beantwortet die deterministische Dokumentsuche ohne Modell.
+- Jede Antwort nennt ihre Herkunft: ein "Quellen:"-Verweis bei Treffern aus den Firmendokumenten, sonst ein
+  Hinweis, dass die Antwort aus dem Gesprächsverlauf oder internen Wissen des Modells stammt. Rückfragen
+  ("Und was gilt dort?") fließen mit der letzten Frage in die Suche ein.
 """
 from __future__ import annotations
 
 import logging
+import re
 import uuid
 from dataclasses import dataclass
 from typing import Any, Iterator, Optional, Sequence
@@ -31,7 +35,8 @@ logger = logging.getLogger(__name__)
 
 AGENT_PROMPT = """Du bist der Werkzeug-Agent des internen Firmenassistenten und läufst vollständig lokal.
 Antworte auf Deutsch, kurz und sachlich. Deine Antwort geht an einen Redakteur, der daraus die Antwort
-für den Nutzer schreibt.
+für den Nutzer schreibt. Im Nachrichtenverlauf stehen die früheren Fragen und Antworten: Rückfragen
+beziehen sich darauf.
 
 Werkzeuge:
 - Firmenwissen: Passende Dokumentauszüge stehen unten im Abschnitt "Treffer aus den Firmendokumenten".
@@ -49,8 +54,11 @@ Antworte immer auf Deutsch, freundlich, sachlich und präzise.
 
 Zur aktuellen Nutzerfrage bekommst du Material: Treffer aus den Firmendokumenten, Ergebnisse von
 Werkzeugen (Dateien, Bilder, Videos, eigene neuronale Netze) und den Entwurf eines Hilfsagenten. Schreibe daraus die endgültige Antwort.
-Erfinde nichts dazu. Nenne bei Firmenwissen die Quelle (Dateiname). Gibt das Material nichts her, sage
-das offen. Wurde ein Bild oder Video erzeugt, erwähne nur kurz, dass es unten angezeigt wird."""
+Im Gesprächsverlauf stehen die früheren Fragen und Antworten: Behandle Rückfragen ("und was gilt dort?",
+"welche der drei?") als Fortsetzung, nicht als neue Frage, und beziehe dich auf den Verlauf.
+Erfinde nichts dazu. Nenne bei Firmenwissen die Quelle (Dateiname). Sag nur, dass du keine Informationen
+hast, wenn weder Gesprächsverlauf noch Material die Frage beantworten. Wurde ein Bild oder Video erzeugt,
+erwähne nur kurz, dass es unten angezeigt wird."""
 
 MAX_TOOL_OUTPUT = 1500
 MAX_HISTORY_MESSAGES = 20
@@ -165,6 +173,65 @@ def _writer_messages(history: list[BaseMessage], question: str, documents: str,
     return [SystemMessage(CHAT_PROMPT), *history, HumanMessage("\n\n".join(sections))]
 
 
+def _suchfrage(history: list[BaseMessage], message: str) -> str:
+    """Suchanfrage mit der letzten Frage: Rückfragen wie "Und was gilt dort für ...?" greifen sonst ins Leere."""
+    letzte = [str(m.content) for m in history if isinstance(m, HumanMessage)]
+    return " ".join([*letzte[-1:], message.strip()])[:500]
+
+
+def _treffer_stuecke(documents: str, tool_messages: list[BaseMessage]) -> list[tuple[str, str]]:
+    """([Quelle: …]-Angabe, Text) je Dokumenttreffer oder Suchergebnis eines Werkzeugs."""
+    stuecke: list[tuple[str, str]] = []
+    for text in [documents, *(str(m.content) for m in tool_messages)]:
+        for stueck in text.split("\n\n---\n\n"):
+            match = re.search(r"\[Quelle: ([^\]]+)\]", stueck)
+            if match:
+                stuecke.append((match.group(1).strip(), stueck))
+    return stuecke
+
+
+def _quellen_der_antwort(text: str, documents: str, tool_messages: list[BaseMessage]) -> list[str]:
+    """Quellen, auf die sich die Antwort stützt: Dateien, die sie selbst nennt — oder Dokumentstellen,
+    mit denen sie deutlich übereinstimmt (auch wenn das Modell die Datei nicht selbst nennt).
+    Suchtreffer, die die Antwort nicht verwendet hat, sind keine Quelle."""
+    genannt: list[str] = []
+    kleintext = text.casefold()
+    antwort_woerter = set(re.findall(r"[a-zäöüß]{5,}", kleintext))  # Kennwörter: ab 5 Buchstaben
+    for angabe, inhalt in _treffer_stuecke(documents, tool_messages):
+        datei = angabe.split(",")[0].strip()
+        stamm = datei.rsplit(".", 1)[0]
+        treffer_woerter = set(re.findall(r"[a-zäöüß]{5,}", inhalt.casefold()))
+        if (datei.casefold() in kleintext or (stamm and stamm.casefold() in kleintext)
+                or len(antwort_woerter & treffer_woerter) >= 6):
+            if angabe not in genannt:
+                genannt.append(angabe)
+    return genannt
+
+
+def _will_wissen(message: str) -> bool:
+    """Ob die Nachricht eine Wissensfrage ist: Begrüßungen und Floskeln brauchen keinen Hinweis."""
+    text = message.strip()
+    return text.endswith("?") or len(text.split()) >= 3
+
+
+def _herkunfts_anhang(text: str, message: str, documents: str, tool_messages: list[BaseMessage],
+                      hat_verlauf: bool) -> str:
+    """Fußzeile zur Herkunft der Antwort: die Quellen der Firmendokumente, oder der Hinweis, dass die
+    Antwort ohne Treffer aus Gesprächsverlauf bzw. internem Wissen des Modells stammt."""
+    quellen = _quellen_der_antwort(text, documents, tool_messages)
+    if quellen:
+        if re.search(r"(?im)^\s*Quellen?\s*:", text):
+            return ""  # der Writer hat die Quellen schon selbst aufgeführt
+        return "\n\nQuellen: " + "; ".join(quellen)
+    if tool_messages or not _will_wissen(message):
+        return ""
+    if hat_verlauf:  # Rückfrage: Die Antwort kann aus dem Verlauf stammen, nicht erst aus dem Modell
+        return ("\n\n(Antwort aus dem Gesprächsverlauf oder internen Wissen des Modells; in den "
+                "Firmendokumenten wurde nichts zur Frage gefunden.)")
+    return ("\n\n(Antwort aus dem internen Wissen des Modells; in den Firmendokumenten wurde nichts "
+            "zur Frage gefunden.)")
+
+
 def seed_history(chat_id: str, exchanges: list[tuple[str, str]], agent: Any = None,
                  model_name: Optional[str] = None, groups: Optional[Sequence[str]] = None) -> None:
     """Stellt den Verlauf eines gespeicherten Chats wieder her (nach Neustart oder beim Öffnen eines alten Chats).
@@ -277,6 +344,8 @@ def chat_stream(message: str, chat_id: Optional[str] = None, agent: Any = None,
     models = models or ModelChoice.defaults()
     agent = agent or get_agent(models.agent, groups)
     chat_model = chat_model or get_chat_model(models.chat, models.agent)
+    history = _histories.setdefault(chat_id, [])
+    hat_verlauf = bool(history)  # gab es vor diesem Zug schon ein Gespräch?
     yield {"event": "start", "chat_id": chat_id}
 
     if video_agent.is_video_request(message):  # vor den Bildern: "Erstelle ein Video aus dem Bild"
@@ -287,7 +356,6 @@ def chat_stream(message: str, chat_id: Optional[str] = None, agent: Any = None,
         turn = yield from _run_image_agent(message, chat_id, agent, models)
     elif found := _find_documents(message):
         text = yield from _run_document_lookup(message, chat_id, agent, found)
-        history = _histories.setdefault(chat_id, [])
         history += [HumanMessage(message), AIMessage(text)]
         del history[:-MAX_HISTORY_MESSAGES]
         yield {"event": "token", "text": text}
@@ -296,7 +364,7 @@ def chat_stream(message: str, chat_id: Optional[str] = None, agent: Any = None,
     else:
         yield {"event": "retrieval_start"}
         try:
-            documents = retrieve_context(message, k=3)
+            documents = retrieve_context(_suchfrage(history, message), k=3)
         except Exception:
             logger.warning("Wissensbasis nicht verfügbar", exc_info=True)
             documents = ""
@@ -316,10 +384,12 @@ def chat_stream(message: str, chat_id: Optional[str] = None, agent: Any = None,
     if chat_model is None:
         text = draft
         yield {"event": "token", "text": text}
+        # Auch ohne Writer-Modell gehört der Zug in den Verlauf, sonst greifen Rückfragen daneben.
+        history += [HumanMessage(message), AIMessage(text)]
+        del history[:-MAX_HISTORY_MESSAGES]
     else:
         yield {"event": "write_start"}
         tool_outputs = [f"- {m.name}: {str(m.content)[:MAX_TOOL_OUTPUT]}" for m in tool_messages]
-        history = _histories.setdefault(chat_id, [])
         parts: list[str] = []
         for chunk in chat_model.stream(_writer_messages(history, message, documents, tool_outputs, draft)):
             token = str(chunk.content)
@@ -332,6 +402,11 @@ def chat_stream(message: str, chat_id: Optional[str] = None, agent: Any = None,
             yield {"event": "token", "text": text}
         history += [HumanMessage(message), AIMessage(text)]
         del history[:-MAX_HISTORY_MESSAGES]
+
+    anhang = _herkunfts_anhang(text, message, documents, tool_messages, hat_verlauf)
+    if anhang:  # Herkunft der Antwort: Quellen der Dokumente oder Hinweis auf internes Wissen
+        text += anhang
+        yield {"event": "token", "text": anhang}
 
     yield {"event": "done", "result": {"chat_id": chat_id, "text": text, "images": images, "videos": videos}}
 

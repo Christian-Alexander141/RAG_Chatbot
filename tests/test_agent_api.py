@@ -108,17 +108,20 @@ def test_chat_model_writes_final_answer_from_documents_and_tool_results(workspac
             prompts.append(messages)
             return super()._generate(messages, *args, **kwargs)
 
-    writer = Writer(responses=[AIMessage(content="Teuken-Antwort 1"), AIMessage(content="Teuken-Antwort 2")])
+    writer = Writer(responses=[AIMessage(content="Nur Abteilungsleiter, steht in fuhrpark.txt."),
+                                 AIMessage(content="Teuken-Antwort 2")])
     agent = scripted_agent()
 
     first = chat_agent.chat("Mal eine Katze und wer bucht den Firmenwagen?", agent=agent, chat_model=writer)
-    assert first["text"] == "Teuken-Antwort 1" and len(first["images"]) == 1
+    # Nennt die Antwort eine Datei aus den Treffern, hängt der Agent die Quelle als Fußzeile an
+    assert first["text"].startswith("Nur Abteilungsleiter") and len(first["images"]) == 1
+    assert "Quellen: fuhrpark.txt" in first["text"]
     material = prompts[0][-1].content
     assert "Abteilungsleiter" in material and "generate_image" in material and "Hier ist dein Bild." in material
 
     chat_agent.chat("Danke", chat_id=first["chat_id"], agent=agent, chat_model=writer)
     # der zweite Aufruf sieht den bisherigen Verlauf (Frage + Teuken-Antwort)
-    assert any(getattr(m, "content", "") == "Teuken-Antwort 1" for m in prompts[1])
+    assert any("Abteilungsleiter" in getattr(m, "content", "") for m in prompts[1])
 
 
 def test_chat_stream_reports_progress_and_streams_tokens(workspace, vector_store, monkeypatch):
@@ -218,3 +221,110 @@ def test_documents_panel_opens_sidebar_of_own_session(monkeypatch):
     monkeypatch.setattr(api_server, "_token_user", lambda request: type("U", (), {"identifier": "ich"})())
     response = client.post("/documents/panel", cookies={api_server.CL_SESSION_COOKIE: "s123"})
     assert response.status_code == 401 and "anderen Nutzer" in response.json()["detail"]
+
+
+def _antwort_agent(entwuerfe: list[str]):
+    """Agent, der keine Tools ruft: pro Zug ein Entwurf — gut für Tests von Verlauf und Herkunft."""
+    return chat_agent.build_agent(model=ScriptedModel(responses=[AIMessage(content=t) for t in entwuerfe]))
+
+
+def test_rueckfragen_suchen_mit_der_vorherigen_frage(workspace, vector_store, monkeypatch):
+    """"Und was gilt dort?" findet nur Treffer, wenn die letzte Frage mit in die Suche eingeht."""
+    monkeypatch.setattr(chat_agent.knowledge_base, "_vector_store", vector_store)
+    suchen = []
+    monkeypatch.setattr(chat_agent, "retrieve_context", lambda query, k=3: suchen.append(query) or "")
+    prompts = []
+
+    class Writer(ScriptedModel):
+        def _generate(self, messages, *args, **kwargs):
+            prompts.append([str(m.content) for m in messages])
+            return super()._generate(messages, *args, **kwargs)
+
+    writer = Writer(responses=[AIMessage(content="Frühstück: 6 Euro."), AIMessage(content="Mittag: 12 Euro.")])
+    agent = _antwort_agent(["Entwurf 1.", "Entwurf 2."])
+
+    first = chat_agent.chat("Was steht in der Reisekostenrichtlinie zum Frühstück?", agent=agent, chat_model=writer)
+    follow = chat_agent.chat("Und was gilt für Mittagessen?", chat_id=first["chat_id"], agent=agent, chat_model=writer)
+
+    assert suchen[0] == "Was steht in der Reisekostenrichtlinie zum Frühstück?"
+    assert "Frühstück" in suchen[1] and "Mittagessen" in suchen[1]  # letzte Frage + Rückfrage
+    # der Writer bekommt den Verlauf und die Anweisung, Rückfragen als Fortsetzung zu behandeln
+    assert any("Frühstück: 6 Euro." in m for m in prompts[1])
+    assert "Rückfragen" in prompts[1][0]  # System-Prompt des Writers
+    assert follow["text"].startswith("Mittag: 12 Euro.")
+
+
+def test_gleiches_modell_haelt_den_verlauf(workspace, vector_store, monkeypatch):
+    """Ohne zweites Modell (chat_model=None) gehört jeder Zug trotzdem in den Verlauf."""
+    monkeypatch.setattr(chat_agent.knowledge_base, "_vector_store", vector_store)
+    suchen = []
+    monkeypatch.setattr(chat_agent, "retrieve_context", lambda query, k=3: suchen.append(query) or "")
+
+    agent = _antwort_agent(["Ich heiße Alex.", "Du heißt Alex."])
+    first = chat_agent.chat("Ich heiße Alex.", agent=agent, chat_model=None)
+    follow = chat_agent.chat("Wie heiße ich?", chat_id=first["chat_id"], agent=agent, chat_model=None)
+
+    assert "Ich heiße Alex." in suchen[1]  # die Rückfrage sucht mit der vorherigen Frage
+    # Antwort aus dem Gesprächsverlauf, nicht aus den Firmendokumenten: Hinweis nennt den Verlauf
+    assert follow["text"].startswith("Du heißt Alex.") and "Gesprächsverlauf" in follow["text"]
+
+
+def test_antwort_ohne_treffer_weist_auf_internes_wissen_hin(workspace, vector_store, monkeypatch):
+    monkeypatch.setattr(chat_agent.knowledge_base, "_vector_store", vector_store)
+    monkeypatch.setattr(chat_agent, "retrieve_context", lambda query, k=3: "")
+    writer = ScriptedModel(responses=[AIMessage(content="Die Miete liegt bei 12 Euro.")])
+    agent = _antwort_agent(["Entwurf: 12 Euro."])
+
+    result = chat_agent.chat("Wie hoch ist die Miete in Berlin?", agent=agent, chat_model=writer)
+    assert "Wissen des Modells" in result["text"] and "Miete" in result["text"]
+
+    # Begrüßungen brauchen den Hinweis nicht, und Werkzeug-Ergebnisse sind keine Antwort aus dem Modellwissen
+    agent2 = _antwort_agent(["Hallo!", "Hier ist dein Bild."])
+    writer2 = ScriptedModel(responses=[AIMessage(content="Hallo!"), AIMessage(content="Hier ist dein Bild.")])
+    first = chat_agent.chat("Hallo", agent=agent2, chat_model=writer2)
+    assert "Wissen des Modells" not in first["text"]
+    monkeypatch.setattr(config, "IMAGE_BACKEND", "mock")
+    result = chat_agent.chat("Male bitte ein Bild vom Firmenwagen", agent=scripted_agent(), chat_model=None)
+    assert "internes Wissen" not in result["text"] and "Bild" in result["text"]
+
+
+def test_quellen_fusszeile_wird_nicht_doppelt_angehaengt(workspace, vector_store, monkeypatch):
+    monkeypatch.setattr(chat_agent.knowledge_base, "_vector_store", vector_store)
+    dok = "[Quelle: reisekosten.md, Seite 3]\nFrühstück 6 Euro."
+    monkeypatch.setattr(chat_agent, "retrieve_context", lambda query, k=3: dok)
+    # der Writer listet die Quellen schon selbst auf
+    writer = ScriptedModel(responses=[AIMessage(content="6 Euro.\n\nQuellen: reisekosten.md, Seite 3")])
+    result = chat_agent.chat("Frühstück?", agent=_antwort_agent(["6 Euro."]), chat_model=writer)
+    assert result["text"].count("Quellen:") == 1
+
+    # nennt die Antwort die Datei (ohne eigene Auflistung), hängt der Agent die Quelle an
+    chat_agent._histories.clear()
+    writer2 = ScriptedModel(responses=[AIMessage(content="6 Euro laut reisekosten.")])
+    result = chat_agent.chat("Frühstück?", agent=_antwort_agent(["6 Euro."]), chat_model=writer2)
+    assert "Quellen: reisekosten.md, Seite 3" in result["text"] and "Wissen des Modells" not in result["text"]
+    # Antwort ohne Quellenangabe und ohne Treffer-Verwendung: Hinweis auf internes Wissen
+    chat_agent._histories.clear()
+    writer3 = ScriptedModel(responses=[AIMessage(content="Keine Ahnung.")])
+    result = chat_agent.chat("Frühstück?", agent=_antwort_agent(["6 Euro."]), chat_model=writer3)
+    assert "Wissen des Modells" in result["text"] and "Quellen:" not in result["text"]
+
+
+def test_quellen_auch_ohne_genannten_dateinamen(workspace, vector_store, monkeypatch):
+    """Antworten, die erkennbar aus einem Treffer geschrieben sind, nennen die Quelle — auch wenn das
+    Modell die Datei nicht selbst nennt (kleine Modelle vergessen das oft)."""
+    monkeypatch.setattr(chat_agent.knowledge_base, "_vector_store", vector_store)
+    dok = ("[Quelle: reisekosten.md, Seite 3]\n"
+           "Frühstückspauschale, Übernachtungspauschale und Fahrtkosten werden erstattet.\n"
+           "Der Betrag richtet sich nach dem Reiseziel und der Abrechnung erfolgt monatlich.")
+    monkeypatch.setattr(chat_agent, "retrieve_context", lambda query, k=3: dok)
+    writer = ScriptedModel(responses=[AIMessage(
+        content="Erstattet werden Frühstückspauschale, Übernachtungspauschale und Fahrtkosten. "
+                "Der Betrag richtet sich nach dem Reiseziel, Abrechnung erfolgt monatlich.")])
+    result = chat_agent.chat("Was wird erstattet?", agent=_antwort_agent(["Entwurf."]), chat_model=writer)
+    assert "Quellen: reisekosten.md, Seite 3" in result["text"] and "Wissen des Modells" not in result["text"]
+
+    # kaum Übereinstimmung und keine genannte Datei: der Treffer ist keine Quelle der Antwort
+    chat_agent._histories.clear()
+    writer2 = ScriptedModel(responses=[AIMessage(content="Das steht in keinem Dokument, frag die Buchhaltung.")])
+    result = chat_agent.chat("Was wird erstattet?", agent=_antwort_agent(["Entwurf."]), chat_model=writer2)
+    assert "Quellen:" not in result["text"] and "Wissen des Modells" in result["text"]
