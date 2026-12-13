@@ -2,10 +2,11 @@
 import textwrap
 from pathlib import Path
 
+from fastapi.testclient import TestClient
 from langchain_core.messages import AIMessage
 
 from Agents import chat_agent, plugins
-from rag_chatpipline import config
+from rag_chatpipline import api_server, config
 
 from test_agent_api import ScriptedModel
 
@@ -343,6 +344,34 @@ def test_agent_gets_only_allowed_plugin_tools(workspace, vector_store, monkeypat
     assert events[-1]["result"]["text"] == "Erledigt."
     assert "begruessen" in prompts[0]
     assert "geheim" not in prompts[0]
+
+
+def test_api_lists_plugins_for_the_menu(workspace):
+    """GET /plugins liefert das Menü der Oberfläche: aktive Plugins mit den Argumenten aus run()."""
+    write_plugin(config.PLUGINS_DIR, "begruessung", BEGRUESSUNG, **{"helfer.py": 'GRUSS = "Hallo"\n'})
+    write_plugin(config.PLUGINS_DIR, "aus", '''
+        from Agents.plugins import Plugin
+
+        class Aus(Plugin):
+            name = "ausgeschaltet"
+            description = "x"
+
+            def run(self) -> str:
+                return "x"
+    ''')
+    plugins.set_enabled("ausgeschaltet", False)
+
+    client = TestClient(api_server.app)
+    reply = client.get("/plugins")
+    assert reply.status_code == 200
+    infos = {info["name"]: info for info in reply.json()}
+    assert set(infos) == {"begruessen"}  # abgeschaltete fehlen; ohne AD sind alle Gruppen erlaubt
+
+    args = {a["name"]: a for a in infos["begruessen"]["arguments"]}
+    assert args["name"]["required"] and args["name"]["type"] == "string"
+    assert args["name"]["description"] == "Name der Person."
+    assert args["laut"]["type"] == "boolean" and args["laut"]["default"] is False
+    assert not args["laut"]["required"]
 
 
 def test_shipped_example_plugins_are_ready_and_run(workspace, monkeypatch):

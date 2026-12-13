@@ -66,3 +66,15 @@
     attributeFilter: ["aria-expanded"],
   });
 })();
+
+// Chainlit lädt nur eine custom_js-Datei: Die weiteren Oberflächen-Anpassungen werden hier nachgeladen.
+// plugins_menu.js setzt das Puzzle-Symbol neben das Zahnrad (Plugin-Menü über dem Eingabefeld).
+// Die Adresse nimmt die dieses Skript selbst her — so stimmt sie, egal unter welchem Pfad Chainlit hängt.
+(function () {
+  const me = document.querySelector('script[src$="user_menu_settings.js"]');
+  const base = me ? me.src.replace(/user_menu_settings\.js.*$/, "") : "/ui/public/";
+  const script = document.createElement("script");
+  script.src = base + "plugins_menu.js";
+  script.defer = true;
+  document.head.appendChild(script);
+})();

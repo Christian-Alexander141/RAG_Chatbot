@@ -4,7 +4,7 @@ import os
 import secrets
 import tempfile
 from pathlib import Path
-from typing import Optional
+from typing import Any, Optional
 
 from fastapi import FastAPI, File, HTTPException, Request, UploadFile
 from fastapi.middleware.cors import CORSMiddleware
@@ -184,6 +184,25 @@ class DocumentInfo(BaseModel):
     chunks: int
 
 
+class PluginArgument(BaseModel):
+    """Ein Argument eines Plugins (aus der run()-Signatur), für das Formular in der Oberfläche."""
+
+    name: str
+    description: str = ""
+    type: str = "string"  # "string", "number", "integer" oder "boolean"
+    default: Optional[Any] = None
+    required: bool = False
+
+
+class PluginInfo(BaseModel):
+    """Ein verfügbares Plugin für das Menü neben dem Eingabefeld der Oberfläche."""
+
+    name: str
+    label: str
+    description: str
+    arguments: list[PluginArgument]
+
+
 @app.get("/health")
 def health() -> dict[str, str]:
     return {"status": "ok"}
@@ -235,6 +254,34 @@ def transcribe(file: UploadFile = File(...)) -> TranscriptionResponse:
         except speech.SpeechError as exc:
             raise HTTPException(status_code=400, detail=str(exc)) from exc
     return TranscriptionResponse(text=text)
+
+
+@app.get("/plugins", response_model=list[PluginInfo])
+def list_plugins(request: Request) -> list[PluginInfo]:
+    """Verfügbare Plugins (Automatisierungen) für den aufrufenden Nutzer: das Plugin-Menü der Oberfläche.
+
+    Nur Plugins, die nicht abgeschaltet sind und die dieser Nutzer nutzen darf (Plugin.groups).
+    Mit AD-Anmeldung ist der Endpunkt wie der Chat nur für angemeldete Konten offen (LoginGuard).
+    """
+    from Agents import plugins
+
+    infos: list[PluginInfo] = []
+    for plugin in plugins.allowed(_user_groups(request)):
+        schema = plugins.as_tool(plugin).args_schema.model_json_schema()
+        required = set(schema.get("required") or [])
+        arguments = [
+            PluginArgument(
+                name=name,
+                description=str((prop or {}).get("description") or ""),
+                type=str((prop or {}).get("type") or "string"),
+                default=(prop or {}).get("default"),
+                required=name in required,
+            )
+            for name, prop in (schema.get("properties") or {}).items()
+        ]
+        infos.append(PluginInfo(name=plugin.name, label=plugin.label, description=plugin.description,
+                                arguments=arguments))
+    return infos
 
 
 @app.get("/documents", response_model=list[DocumentInfo])

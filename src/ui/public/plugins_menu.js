@@ -1,0 +1,328 @@
+// Plugin-Menü der Chat-Oberfläche: Puzzle-Symbol neben dem Zahnrad, kleines Menü mit den verfügbaren
+// Plugins und ein Formular, das die Chatfläche überlagert (die Seitenleisten bleiben sichtbar).
+//
+// Woher die Liste kommt: GET /plugins (api_server.py) liefert die Plugins, die dieser Nutzer nutzen
+// darf — abgeschaltete und gruppenbeschränkte (Plugin.groups) fehlen. Das Formular zeigt die Argumente
+// des Plugins; "Senden" setzt die Werte als Nachricht in das Eingabefeld und schickt sie ab. Der Agent
+// ruft das Plugin dann wie immer auf, die Antwort erscheint im Chat.
+(function () {
+  const BUTTON_ID = "plugins-menu-button";
+  const MENU_ID = "plugins-menu";
+  const OVERLAY_ID = "plugins-overlay";
+  // Lucide "puzzle", 24x24, gleiche Strichstärke wie das Zahnrad (Lucide "settings") im Composer
+  const PUZZLE =
+    '<svg xmlns="http://www.w3.org/2000/svg" width="24" height="24" viewBox="0 0 24 24" fill="none" ' +
+    'stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" class="!size-6" ' +
+    'aria-hidden="true">' +
+    '<path d="M15.39 4.39a1 1 0 0 0 1.68-.474a2.5 2.5 0 1 1 3.014 3.015a1 1 0 0 0-.474 1.68l1.683 1.682' +
+    "a2.414 2.414 0 0 1 0 3.414L19.61 15.39a1 1 0 0 1-1.68-.474a2.5 2.5 0 1 0-3.014 3.015" +
+    "a1 1 0 0 1 .474 1.68l-1.683 1.682a2.414 2.414 0 0 1-3.414 0L8.61 19.61a1 1 0 0 0-1.68.474" +
+    "a2.5 2.5 0 1 1-3.014-3.015a1 1 0 0 0 .474-1.68l-1.683-1.682a2.414 2.414 0 0 1 0-3.414L4.39 8.61" +
+    "a1 1 0 0 1 1.68.474a2.5 2.5 0 1 0 3.014-3.015a1 1 0 0 1-.474-1.68l1.683-1.682a2.414 2.414 0 0 1 3.414 0z\"/>" +
+    "</svg>";
+
+  let pluginsCache = null; // {name, label, description, arguments}[]
+
+  function injectStyles() {
+    if (document.getElementById("plugins-menu-styles")) return;
+    const style = document.createElement("style");
+    style.id = "plugins-menu-styles";
+    style.textContent = [
+      "#" + MENU_ID + "{position:fixed;z-index:60;min-width:15rem;max-width:22rem;max-height:60vh;overflow-y:auto;",
+      "background:var(--background,#fff);color:var(--foreground,#111);border:1px solid var(--border,#e2e2e2);",
+      "border-radius:0.5rem;box-shadow:0 8px 24px rgba(0,0,0,0.18);padding:0.25rem;font-size:0.875rem}",
+      "#" + MENU_ID + " .plugins-menu-heading{padding:0.5rem 0.75rem 0.25rem;font-weight:600;color:var(--muted-foreground,#666)}",
+      "#" + MENU_ID + " .plugins-menu-item{display:block;width:100%;text-align:left;padding:0.5rem 0.75rem;",
+      "border-radius:0.375rem;cursor:pointer;background:transparent;color:inherit}",
+      "#" + MENU_ID + " .plugins-menu-item:hover{background:var(--accent,#f1f1f1)}",
+      "#" + MENU_ID + " .plugins-menu-item b{display:block}",
+      "#" + MENU_ID + " .plugins-menu-item span{display:block;color:var(--muted-foreground,#666);font-size:0.75rem;",
+      "white-space:normal;margin-top:0.125rem}",
+      "#" + MENU_ID + " .plugins-menu-empty{padding:0.5rem 0.75rem;color:var(--muted-foreground,#666)}",
+      "#" + OVERLAY_ID + "{position:fixed;top:0;bottom:0;z-index:70;display:flex;align-items:center;",
+      "justify-content:center;background:rgba(0,0,0,0.45);padding:1rem}",
+      "#" + OVERLAY_ID + " .plugins-dialog{background:var(--background,#fff);color:var(--foreground,#111);",
+      "border:1px solid var(--border,#e2e2e2);border-radius:0.75rem;box-shadow:0 16px 48px rgba(0,0,0,0.3);",
+      "width:100%;max-width:28rem;max-height:100%;overflow-y:auto;padding:1.25rem}",
+      "#" + OVERLAY_ID + " h2{margin:0;font-size:1.125rem;font-weight:600}",
+      "#" + OVERLAY_ID + " .plugins-dialog-desc{margin:0.25rem 0 1rem;color:var(--muted-foreground,#666);font-size:0.8rem}",
+      "#" + OVERLAY_ID + " label{display:block;margin:0.75rem 0 0.25rem;font-size:0.8rem;font-weight:500}",
+      "#" + OVERLAY_ID + " label .plugins-req{color:var(--destructive,#c0392b)}",
+      "#" + OVERLAY_ID + " .plugins-help{color:var(--muted-foreground,#666);font-size:0.7rem;margin-top:0.15rem}",
+      "#" + OVERLAY_ID + " input[type=text],#" + OVERLAY_ID + " input[type=number],#" + OVERLAY_ID + " textarea{",
+      "width:100%;box-sizing:border-box;padding:0.5rem 0.75rem;border:1px solid var(--border,#e2e2e2);",
+      "border-radius:0.5rem;background:var(--card,#fafafa);color:inherit;font:inherit}",
+      "#" + OVERLAY_ID + " textarea{min-height:4.5rem;resize:vertical}",
+      "#" + OVERLAY_ID + " .plugins-check{display:flex;align-items:center;gap:0.5rem;margin:0.75rem 0 0}",
+      "#" + OVERLAY_ID + " .plugins-check label{margin:0}",
+      "#" + OVERLAY_ID + " .plugins-buttons{display:flex;justify-content:flex-end;gap:0.5rem;margin-top:1.25rem}",
+      "#" + OVERLAY_ID + " button.plugins-cancel{padding:0.5rem 0.9rem;border-radius:0.5rem;cursor:pointer;",
+      "border:1px solid var(--border,#e2e2e2);background:var(--muted,#f1f1f1);color:inherit;font:inherit}",
+      "#" + OVERLAY_ID + " button.plugins-send{padding:0.5rem 0.9rem;border-radius:0.5rem;cursor:pointer;",
+      "border:none;background:var(--primary,#0ea5e9);color:var(--primary-foreground,#fff);font:inherit}",
+    ].join("");
+    document.head.appendChild(style);
+  }
+
+  function gearButton() {
+    // Chainlit zeigt das Zahnrad je Einstellung neben dem Eingabefeld oder im Kopfbereich.
+    return document.getElementById("chat-settings-open-modal")
+      || document.getElementById("chat-settings-header-button");
+  }
+
+  function addButton() {
+    if (document.getElementById(BUTTON_ID)) return;
+    const gear = gearButton();
+    // Ohne Zahnrad: in die Knopfgruppe neben dem Eingabefeld (wie Sprachaufnahme und Hochladen).
+    const host = gear ? gear.parentNode : document.querySelector("#message-composer .flex.items-center");
+    if (!host) return;
+    const button = gear ? gear.cloneNode(false) : document.createElement("button");
+    button.id = BUTTON_ID;
+    button.type = "button";
+    button.disabled = false; // ein Klon übernähme sonst den Zustand des Zahnrads (z. B. gesperrt während einer Antwort)
+    button.innerHTML = PUZZLE;
+    button.setAttribute("aria-label", "Plugins (Automatisierungen)");
+    button.title = "Plugins (Automatisierungen)";
+    button.addEventListener("click", toggleMenu);
+    if (gear) gear.after(button); // direkt neben dem Zahnrad, gleiche Größe
+    else host.appendChild(button);
+  }
+
+  function closeMenu() {
+    const menu = document.getElementById(MENU_ID);
+    if (menu) menu.remove();
+  }
+
+  async function toggleMenu() {
+    if (document.getElementById(MENU_ID)) {
+      closeMenu();
+      return;
+    }
+    const button = document.getElementById(BUTTON_ID);
+    if (!button) return;
+    injectStyles();
+    const menu = document.createElement("div");
+    menu.id = MENU_ID;
+    menu.setAttribute("role", "menu");
+    const rect = button.getBoundingClientRect();
+    menu.style.left = Math.max(8, Math.min(rect.left, window.innerWidth - 360)) + "px";
+    menu.style.top = Math.min(rect.bottom + 6, window.innerHeight - 80) + "px";
+    const heading = document.createElement("div");
+    heading.className = "plugins-menu-heading";
+    heading.textContent = "Automatisierungen";
+    menu.appendChild(heading);
+    const empty = document.createElement("div");
+    empty.className = "plugins-menu-empty";
+    empty.textContent = "Lade Plugins …";
+    menu.appendChild(empty);
+    document.body.appendChild(menu);
+
+    let plugins = pluginsCache;
+    try {
+      const response = await fetch("/plugins", { credentials: "same-origin" });
+      if (!response.ok) throw new Error("HTTP " + response.status);
+      plugins = await response.json();
+      pluginsCache = plugins;
+    } catch (error) {
+      empty.textContent = "Plugins konnten nicht geladen werden.";
+      return;
+    }
+    if (!document.getElementById(MENU_ID)) return; // inzwischen geschlossen
+    empty.remove();
+    if (!plugins.length) {
+      const none = document.createElement("div");
+      none.className = "plugins-menu-empty";
+      none.textContent = "Keine Plugins verfügbar.";
+      menu.appendChild(none);
+      return;
+    }
+    plugins.forEach(function (plugin) {
+      const item = document.createElement("button");
+      item.type = "button";
+      item.className = "plugins-menu-item";
+      item.setAttribute("role", "menuitem");
+      const label = document.createElement("b");
+      label.textContent = plugin.label || plugin.name;
+      const desc = document.createElement("span");
+      desc.textContent = plugin.description.split("\n")[0];
+      item.appendChild(label);
+      item.appendChild(desc);
+      item.addEventListener("click", function () {
+        closeMenu();
+        openForm(plugin);
+      });
+      menu.appendChild(item);
+    });
+  }
+
+  function argumentField(arg) {
+    const wrapper = document.createElement("div");
+    const label = document.createElement("label");
+    label.setAttribute("for", "plugins-arg-" + arg.name);
+    const name = document.createElement("span");
+    name.textContent = arg.name;
+    label.appendChild(name);
+    if (arg.required) {
+      const required = document.createElement("span");
+      required.className = "plugins-req";
+      required.textContent = " *";
+      label.appendChild(required);
+    }
+    let input;
+    if (arg.type === "boolean") {
+      const check = document.createElement("div");
+      check.className = "plugins-check";
+      input = document.createElement("input");
+      input.type = "checkbox";
+      input.checked = Boolean(arg.default);
+      input.id = "plugins-arg-" + arg.name;
+      const checkLabel = document.createElement("label");
+      checkLabel.setAttribute("for", input.id);
+      checkLabel.textContent = arg.name + (arg.required ? " *" : "");
+      check.appendChild(input);
+      check.appendChild(checkLabel);
+      wrapper.appendChild(check);
+      if (arg.description) wrapper.appendChild(help(arg.description));
+      return wrapper;
+    }
+    label.appendChild(document.createElement("br"));
+    if (arg.type === "integer" || arg.type === "number") {
+      input = document.createElement("input");
+      input.type = "number";
+      input.step = arg.type === "integer" ? "1" : "any";
+      input.value = arg.default === null || arg.default === undefined ? "" : String(arg.default);
+    } else {
+      input = document.createElement("textarea");
+      input.value = arg.default === null || arg.default === undefined ? "" : String(arg.default);
+    }
+    input.id = "plugins-arg-" + arg.name;
+    input.required = Boolean(arg.required);
+    input.dataset.argument = arg.name;
+    label.appendChild(input);
+    wrapper.appendChild(label);
+    if (arg.description) wrapper.appendChild(help(arg.description));
+    return wrapper;
+  }
+
+  function help(text) {
+    const element = document.createElement("div");
+    element.className = "plugins-help";
+    element.textContent = text;
+    return element;
+  }
+
+  function chatAreaRect() {
+    // Die Chatfläche hat die Breite des Eingabefelds: So bleiben beide Seitenleisten sichtbar.
+    const composer = document.getElementById("message-composer");
+    const rect = composer ? composer.getBoundingClientRect() : null;
+    if (!rect || !rect.width) return { left: Math.round(window.innerWidth * 0.2), width: Math.round(window.innerWidth * 0.6) };
+    return { left: Math.round(rect.left), width: Math.round(rect.width) };
+  }
+
+  function openForm(plugin) {
+    closeOverlay();
+    injectStyles();
+    const overlay = document.createElement("div");
+    overlay.id = OVERLAY_ID;
+    const area = chatAreaRect();
+    overlay.style.left = area.left + "px";
+    overlay.style.width = area.width + "px";
+
+    const dialog = document.createElement("div");
+    dialog.className = "plugins-dialog";
+    dialog.setAttribute("role", "dialog");
+    dialog.setAttribute("aria-modal", "true");
+    dialog.setAttribute("aria-label", plugin.label || plugin.name);
+    const title = document.createElement("h2");
+    title.textContent = plugin.label || plugin.name;
+    dialog.appendChild(title);
+    const desc = document.createElement("p");
+    desc.className = "plugins-dialog-desc";
+    desc.textContent = plugin.description;
+    dialog.appendChild(desc);
+
+    const form = document.createElement("form");
+    (plugin.arguments || []).forEach(function (arg) {
+      form.appendChild(argumentField(arg));
+    });
+    const buttons = document.createElement("div");
+    buttons.className = "plugins-buttons";
+    const cancel = document.createElement("button");
+    cancel.type = "button";
+    cancel.className = "plugins-cancel";
+    cancel.textContent = "Abbrechen";
+    cancel.addEventListener("click", closeOverlay);
+    const send = document.createElement("button");
+    send.type = "submit";
+    send.className = "plugins-send";
+    send.textContent = "An den Chat senden";
+    buttons.appendChild(cancel);
+    buttons.appendChild(send);
+    form.appendChild(buttons);
+    form.addEventListener("submit", function (event) {
+      event.preventDefault();
+      sendToChat(messageText(plugin, form));
+      closeOverlay();
+    });
+    dialog.appendChild(form);
+    overlay.appendChild(dialog);
+    overlay.addEventListener("click", function (event) {
+      if (event.target === overlay) closeOverlay();
+    });
+    document.body.appendChild(overlay);
+    const first = form.querySelector("input,textarea");
+    if (first) first.focus();
+  }
+
+  function messageText(plugin, form) {
+    const lines = ['Bitte rufe das Plugin "' + plugin.name + '" (' + (plugin.label || plugin.name)
+      + ") mit genau diesen Werten auf:"];
+    (plugin.arguments || []).forEach(function (arg) {
+      const input = form.querySelector("#plugins-arg-" + arg.name);
+      if (!input) return;
+      if (arg.type === "boolean") {
+        if (input.checked) lines.push("- " + arg.name + ": ja");
+      } else {
+        const value = String(input.value || "").trim();
+        if (value) lines.push("- " + arg.name + ": " + value);
+      }
+    });
+    return lines.join("\n");
+  }
+
+  function closeOverlay() {
+    const overlay = document.getElementById(OVERLAY_ID);
+    if (overlay) overlay.remove();
+  }
+
+  function sendToChat(text) {
+    const input = document.getElementById("chat-input");
+    if (!input) {
+      alert("Der Chat ist noch nicht bereit. Bitte kurz warten und erneut versuchen.");
+      return;
+    }
+    // React verwaltet das Eingabefeld: Wert über den nativen Setter setzen und das input-Ereignis auslösen.
+    const prototype = input.tagName === "TEXTAREA" ? window.HTMLTextAreaElement.prototype : window.HTMLInputElement.prototype;
+    Object.getOwnPropertyDescriptor(prototype, "value").set.call(input, text);
+    input.dispatchEvent(new Event("input", { bubbles: true }));
+    setTimeout(function () {
+      const submit = document.getElementById("chat-submit");
+      if (submit && !submit.disabled) submit.click();
+      else input.focus(); // Senden war gesperrt: Nachricht steht im Feld, der Nutzer schickt sie selbst ab
+    }, 100);
+  }
+
+  document.addEventListener("keydown", function (event) {
+    if (event.key !== "Escape") return;
+    if (document.getElementById(OVERLAY_ID)) closeOverlay();
+    else closeMenu();
+  });
+  document.addEventListener("pointerdown", function (event) {
+    const menu = document.getElementById(MENU_ID);
+    if (menu && !menu.contains(event.target) && event.target.id !== BUTTON_ID) closeMenu();
+  });
+
+  // Der Knopf muss nach jedem Neuaufbau der Oberfläche wieder daneben stehen (neuer Chat, Anmeldung).
+  new MutationObserver(addButton).observe(document.body, { childList: true, subtree: true });
+  addButton();
+})();

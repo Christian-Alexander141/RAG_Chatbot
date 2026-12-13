@@ -71,6 +71,10 @@ Die zwei mitgelieferten Plugins sind fertige Vorlagen:
 2. Im Chat probieren: „Leg einen Lead für die Firma Müller GmbH an, Quelle Messe" oder
    „Entwirf eine E-Mail an kunde@firma.de mit dem Betreff Angebot, Text: Guten Tag, …"
 3. Ohne Chat testen (siehe Schritt 4): `python main.py --mode plugins`
+4. Über die Oberfläche: Das Puzzle-Symbol neben dem Zahnrad (unten am Eingabefeld) öffnet ein Menü
+   mit allen für den Nutzer verfügbaren Plugins. Das ausgewählte Plugin bekommt ein Formular mit
+   seinen Argumenten; „An den Chat senden" stellt daraus die Nachricht, und der Agent ruft das
+   Plugin auf.
 
 ## 3. Eigenes Plugin schreiben: Schritt für Schritt
 
