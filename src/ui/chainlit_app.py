@@ -10,7 +10,8 @@
   und dann wie eine getippte Nachricht beantwortet.
 - Anmeldung: ohne Login (Nutzer "lokal" oder aus dem Header eines Reverse-Proxys) oder, mit AD_ENABLED=true,
   über eine Anmeldeseite mit dem Konto aus dem Active Directory. Dann wird vor jeder Aktion geprüft, ob das Konto
-  noch Zugang hat, und nur Admins wählen das Embedding-Modell und Cloud-Modelle und löschen oder ersetzen Dokumente.
+  noch Zugang hat, und nur Admins wählen das Embedding-Modell und Cloud-Modelle, schalten Plugins für alle an
+  und ab und löschen oder ersetzen Dokumente.
 """
 import asyncio
 import logging
@@ -174,15 +175,18 @@ async def _send_settings() -> None:
         widgets.append(Select(id="embedding", label=label, values=values, initial_value=initial,
                               description=description))
 
-        # Plugins an- und abschalten: gilt ebenfalls für alle Nutzer, deshalb ebenfalls nur für Admins.
-        disabled = plugins.disabled_names()
-        labels = plugins.labels()
-        for status in plugins.statuses():
-            if not status.ready:
-                continue  # schadhafte Plugins bekommen keinen Schalter, siehe --mode plugins
-            label = labels.get(status.name, status.name)
-            widgets.append(Switch(id=f"plugin_{status.name}", label=f"Plugin: {label}",
-                                  initial=status.name not in disabled))
+    # Alle verfügbaren Plugins stehen im Einstellungsdialog: Admins schalten sie an und ab (gilt für
+    # alle Nutzer), alle anderen sehen die Liste mit dem aktuellen Zustand.
+    disabled = plugins.disabled_names()
+    labels = plugins.labels()
+    for status in plugins.statuses():
+        if not status.ready:
+            continue  # schadhafte Plugins bekommen keinen Eintrag, siehe --mode plugins
+        label = labels.get(status.name, status.name)
+        widgets.append(Switch(id=f"plugin_{status.name}", label=f"Plugin: {label}",
+                              initial=status.name not in disabled, disabled=not _admin_rights(),
+                              description=None if _admin_rights()
+                              else "Nur Admins können Plugins an- und abschalten."))
     await cl.ChatSettings(widgets).send()
 
 

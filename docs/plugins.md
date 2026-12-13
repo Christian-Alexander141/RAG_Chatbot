@@ -253,10 +253,10 @@ Es gibt zwei Wege:
 
 - **Im Code** (für Entwickler): `enabled = False` in der Klasse oder `required_files` nicht erfüllt.
   Das Plugin wird gar nicht erst angeboten; der Status steht bei `--mode plugins`.
-- **In der Oberfläche** (für Admins, ohne Codeänderung): Im Dialog *Einstellungen* (Benutzermenü oben
-  rechts) steht für jedes einsatzbereite Plugin ein Schalter „Plugin: …". Er gilt **für alle Nutzer**
-  und wird in `memory/app_settings.json` gespeichert — wie beim Embedding-Modell dürfen das mit
-  Active Directory nur Admins, ohne AD jeder.
+- **In der Oberfläche** (ohne Codeänderung): Der Dialog *Einstellungen* (Benutzermenü oben rechts) listet
+  für jeden Nutzer **alle verfügbaren Plugins** mit ihrem An-/Aus-Zustand auf — so sehen alle, welche
+  Automatisierungen es gibt. Der Schalter gilt **für alle Nutzer** und wird in `memory/app_settings.json`
+  gespeichert; ändern dürfen ihn mit Active Directory nur Admins, ohne AD jeder.
 
 Abgeschaltete Plugins verschwinden aus dem Werkzeug-Agenten (und aus der Willkommensnachricht); der
 Chat nutzt die neue Auswahl ab der nächsten Anfrage, ohne Neustart. Direkt testen lässt sich ein
