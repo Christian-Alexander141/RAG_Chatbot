@@ -21,7 +21,7 @@ NUM_CTX = int(os.getenv("NUM_CTX", "8192"))
 RETRIEVAL_MODE = os.getenv("RETRIEVAL_MODE", "hybrid")
 # Embedding-Treffer unter dieser Ähnlichkeit gelten als unpassend und kommen nicht in den Prompt
 # (BM25-Treffer bleiben, sie passen immer zum Suchwort). 0 = alles durchlassen. Der Wert ist für
-# granite-embedding:278m gemessen (passende Fragen ≈ 0,75–0,81, unpassende ≈ 0,61–0,69) — nach
+# embeddinggemma-2:570m gemessen (passende Fragen ≈ 0,75–0,81, unpassende ≈ 0,61–0,69) — nach
 # einem Wechsel des Embedding-Modells neu prüfen.
 RETRIEVAL_MIN_SCORE = float(os.getenv("RETRIEVAL_MIN_SCORE", "0.72"))
 # "true"/"false" erzwingt das Denken (Thinking) der Sprachmodelle an/aus, leer = automatisch:
@@ -39,7 +39,7 @@ IMAGES_DIR = WORKSPACE_DIR / "AIbilder"
 VIDEOS_DIR = WORKSPACE_DIR / "AIvideos"
 # Bilder, die an eine Chat-Nachricht angehängt werden (z. B. für eigene neuronale Netze oder Bild-zu-Video)
 UPLOADS_DIR = WORKSPACE_DIR / "Uploads"
-MEMORY_DIR = ROOT / "memory"
+MEMORY_DIR = Path(os.getenv("MEMORY_DIR", ROOT / "memory")).resolve()  # Einstellungen, Qdrant-Speicher: Tests können ihn isolieren
 # Der lokale Qdrant-Speicher erlaubt nur einen Client je Ordner: Wer eine zweite Instanz nebenbei
 # startet (z. B. zum Testen), gibt ihr mit QDRANT_PATH einen eigenen Speicherort.
 QDRANT_PATH = Path(os.getenv("QDRANT_PATH", MEMORY_DIR / "qdrant")).resolve()

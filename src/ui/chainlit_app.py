@@ -11,12 +11,14 @@
   und dann wie eine getippte Nachricht beantwortet.
 - Anmeldung: ohne Login (Nutzer "lokal" oder aus dem Header eines Reverse-Proxys) oder, mit AD_ENABLED=true,
   über eine Anmeldeseite mit dem Konto aus dem Active Directory. Dann wird vor jeder Aktion geprüft, ob das Konto
-  noch Zugang hat, und nur Admins wählen das Embedding-Modell und Cloud-Modelle, schalten Plugins für alle an
-  und ab und löschen oder ersetzen Dokumente.
+  noch Zugang hat, und nur Admins wählen das Embedding-Modell, schalten Plugins für alle an und ab und löschen
+  oder ersetzen Dokumente. Cloud-Modelle (fremde Server!) wählt jeder Nutzer selbst: in den Einstellungen
+  über den Schalter „Cloud-Modelle erlauben“.
 """
 import asyncio
 import logging
 import shutil
+from dataclasses import asdict
 from pathlib import Path
 from typing import Optional
 
@@ -31,7 +33,7 @@ from Agents import neural_networks, plugins, speech
 from Agents.chat_agent import chat_stream, reset_agents, seed_history
 from Agents.models import ModelChoice, image_models, language_models, video_models
 from history_db import create_data_layer
-from rag_chatpipline import ad_auth, config, knowledge_base
+from rag_chatpipline import ad_auth, config, knowledge_base, ollama_models
 
 logger = logging.getLogger(__name__)
 
@@ -111,8 +113,9 @@ def _admin_rights() -> bool:
 
 
 def _may_use_cloud() -> bool:
-    """Cloud-Modelle schicken die Daten an fremde Server: nur für Admins, also nur mit AD."""
-    return ad_auth.enabled() and bool(cl.user_session.get("admin"))
+    """Cloud-Modelle schicken die Daten an fremde Server: Sie erscheinen nur, wenn der Nutzer sie in
+    seinen Einstellungen ausdrücklich aktiviert hat (Schalter „Cloud-Modelle erlauben“)."""
+    return user_settings.cloud(_user_id())
 
 
 async def _has_access() -> bool:
@@ -137,7 +140,7 @@ async def _has_access() -> bool:
     cl.user_session.set("admin", access.admin)
     cl.user_session.set("groups", access.groups)
     if previous is not None and previous != access.admin:
-        await _send_settings()  # z. B. keine Cloud-Modelle mehr: Auswahl und gewählte Modelle neu
+        await _send_settings()  # z. B. Admin-Rechte weg: Embedding-Auswahl verschwindet, Auswahl neu
     return True
 
 
@@ -155,6 +158,11 @@ async def _send_settings() -> None:
     choice = user_settings.resolve(user_settings.load(_user_id()), available)
     cl.user_session.set("models", choice)
     widgets = []
+    # Cloud-Modelle gibt es nur auf ausdrücklichen Wunsch: Der Schalter steht über der Modellauswahl.
+    # Gibt es keine (in Ollama eingerichteten) Cloud-Modelle, fehlt der Schalter ganz.
+    if await cl.make_async(lambda: bool(ollama_models.cloud_models()))():
+        widgets.append(Switch(id="cloud_models", label="Cloud-Modelle erlauben",
+                              initial=_may_use_cloud(), description=CLOUD_NOTE.strip()))
     for key, (label, description) in SETTINGS_LABELS.items():
         current = getattr(choice, key)
         values = available[key] or [current]  # ohne Ollama bzw. ohne heruntergeladenes Modell: nur die aktuelle Wahl
@@ -195,10 +203,25 @@ async def _send_settings() -> None:
 async def settings_update(settings: dict) -> None:
     if not await _has_access():
         return
+    # Zuerst der Cloud-Schalter: Er bestimmt, welche Modelle dieser Nutzer überhaupt wählen darf.
+    cloud_geaendert = "cloud_models" in settings and bool(settings["cloud_models"]) != _may_use_cloud()
+    if cloud_geaendert:
+        await cl.make_async(user_settings.set_cloud)(_user_id(), bool(settings["cloud_models"]))
     available, embeddings = await _available_models()
-    choice = user_settings.validated(settings, available, cl.user_session.get("models") or ModelChoice.defaults())
+    aktuell = cl.user_session.get("models") or ModelChoice.defaults()
+    choice = user_settings.validated(settings, available, aktuell)
+    # Klemmt auf die angebotenen Modelle: Wird der Schalter ausgeschaltet, fällt ein gewähltes
+    # Cloud-Modell auf das erste verfügbare lokale Modell zurück.
+    choice = user_settings.resolve(asdict(choice), available)
     cl.user_session.set("models", choice)
     await cl.make_async(user_settings.save)(_user_id(), choice)
+    if cloud_geaendert:
+        await _send_settings()  # Dialog neu: Modelllisten mit oder ohne Cloud-Modelle
+        if bool(settings["cloud_models"]):
+            await cl.Message("Cloud-Modelle sind jetzt **aktiviert**. Bei ihrer Nutzung gehen deine Texte an "
+                             "fremde Server — die Auswahllisten zeigen sie jetzt.").send()
+        else:
+            await cl.Message("Cloud-Modelle sind jetzt **deaktiviert**, es laufen nur noch lokale Modelle.").send()
 
     embedding = settings.get("embedding")
     # Nur wer darf, und nur ein angebotenes Modell: Auch dieser Wert kommt vom Browser.

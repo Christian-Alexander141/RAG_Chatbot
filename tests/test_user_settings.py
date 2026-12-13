@@ -87,3 +87,32 @@ def test_a_broken_model_does_not_hide_the_others(monkeypatch):
 
     monkeypatch.setattr(ollama_models, "_ollama", ollama)
     assert models.language_models(include_cloud=True)["chat"] == ["gpt-oss:120b-cloud", "qwen3.5:2b"]
+
+
+def test_cloud_models_schalter_ist_pro_nutzer_gespeichert(monkeypatch, tmp_path):
+    """Cloud-Modelle sind aus, bis der Nutzer den Schalter umlegt — und die Wahl bleibt beim Speichern."""
+    monkeypatch.setattr(user_settings, "SETTINGS_FILE", tmp_path / "user_settings.json")
+    assert user_settings.cloud("anna") is False  # Standard: aus
+
+    user_settings.set_cloud("anna", True)
+    assert user_settings.cloud("anna") is True and user_settings.cloud("ben") is False  # je Nutzer
+
+    user_settings.save("anna", ModelChoice("chat-a", "agent-a", "prompt-a", "bild-a"))
+    assert user_settings.cloud("anna") is True  # Modellwahl wirft den Schalter nicht weg
+    assert user_settings.load("anna")["chat"] == "chat-a"
+
+    user_settings.set_cloud("anna", False)
+    assert user_settings.cloud("anna") is False
+
+
+def test_gewaehltes_cloud_modell_faellt_zurueck_wenn_der_schalter_aus_ist(monkeypatch):
+    """Schalter aus: Ein vorher gewähltes Cloud-Modell klemmt auf das erste verfügbare lokale."""
+    monkeypatch.setattr(config, "CHAT_MODEL", "standard-chat")
+    # noch erlaubt: Cloud-Modell bleibt gewählt
+    mit_cloud = {"chat": ["granite:3b", "gpt-oss:120b-cloud"], "agent": ["qwen3.5:2b"], "image_prompt": [], "image": []}
+    choice = user_settings.resolve({"chat": "gpt-oss:120b-cloud"}, mit_cloud)
+    assert choice.chat == "gpt-oss:120b-cloud"
+    # Schalter aus: dieselbe gespeicherte Wahl, Cloud-Modell wird nicht mehr angeboten
+    ohne_cloud = {"chat": ["granite:3b"], "agent": ["qwen3.5:2b"], "image_prompt": [], "image": []}
+    choice = user_settings.resolve({"chat": "gpt-oss:120b-cloud"}, ohne_cloud)
+    assert choice.chat == "granite:3b"

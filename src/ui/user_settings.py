@@ -10,6 +10,7 @@ from rag_chatpipline import config
 
 SETTINGS_FILE = config.MEMORY_DIR / "user_settings.json"
 FIELDS = [f.name for f in fields(ModelChoice)]
+CLOUD_KEY = "cloud_models"  # Schalter aus dem Einstellungsdialog: Cloud-Modelle erlauben (je Nutzer)
 _lock = threading.Lock()
 
 
@@ -20,6 +21,11 @@ def _read_all() -> dict:
         return {}
 
 
+def _write_all(data: dict) -> None:
+    SETTINGS_FILE.parent.mkdir(parents=True, exist_ok=True)
+    SETTINGS_FILE.write_text(json.dumps(data, indent=2, ensure_ascii=False), encoding="utf-8")
+
+
 def load(user: str) -> dict[str, str]:
     saved = _read_all().get(user, {})
     return {k: v for k, v in saved.items() if k in FIELDS and isinstance(v, str)}
@@ -28,9 +34,21 @@ def load(user: str) -> dict[str, str]:
 def save(user: str, choice: ModelChoice) -> None:
     with _lock:
         data = _read_all()
-        data[user] = asdict(choice)
-        SETTINGS_FILE.parent.mkdir(parents=True, exist_ok=True)
-        SETTINGS_FILE.write_text(json.dumps(data, indent=2, ensure_ascii=False), encoding="utf-8")
+        data[user] = {**data.get(user, {}), **asdict(choice)}  # andere Einträge (z. B. der Cloud-Schalter) bleiben
+        _write_all(data)
+
+
+def cloud(user: str) -> bool:
+    """Hat dieser Nutzer Cloud-Modelle in seinen Einstellungen aktiviert? Standard: aus — sie schicken
+    Texte an fremde Server und erscheinen erst nach ausdrücklicher Zustimmung in den Auswahllisten."""
+    return _read_all().get(user, {}).get(CLOUD_KEY) is True
+
+
+def set_cloud(user: str, erlaubt: bool) -> None:
+    with _lock:
+        data = _read_all()
+        data[user] = {**data.get(user, {}), CLOUD_KEY: bool(erlaubt)}
+        _write_all(data)
 
 
 def resolve(saved: dict[str, str], available: dict[str, list[str]]) -> ModelChoice:
