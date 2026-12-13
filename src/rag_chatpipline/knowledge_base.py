@@ -23,6 +23,9 @@ SUPPORTED_SUFFIXES = TEXT_SUFFIXES | {".pdf", ".docx"}
 
 _client = None
 _vector_store = None  # Vector Store des gewählten Embedding-Modells
+# Schützt Aufbau und Wechsel des Stores UND jede Qdrant-Operation: Der lokale Qdrant-Speicher sperrt
+# seine Datei ohne zu warten, zwei gleichzeitige Operationen (z. B. Suche im Chat und Dokumentliste der
+# Seitenleiste) scheitern sonst mit "Resource temporarily unavailable". RLock: verschachtelte Aufrufe ok.
 _store_lock = threading.RLock()
 # BM25-Index je Vector Store, wird bei jeder Änderung der Wissensbasis neu aufgebaut
 _bm25_indexes: "weakref.WeakKeyDictionary[Any, tuple[BM25, dict[str, Document]]]" = weakref.WeakKeyDictionary()
@@ -218,8 +221,9 @@ def ingest_file(path: Path, source: Optional[str] = None, vector_store: Any = No
         raise KnowledgeBaseError(f"'{source}' enthält keinen lesbaren Text.")
 
     chunks = RecursiveCharacterTextSplitter(chunk_size=800, chunk_overlap=120).split_documents(documents)
-    delete_source(source, vector_store=store)
-    store.add_documents(chunks)
+    with _store_lock:
+        delete_source(source, vector_store=store)
+        store.add_documents(chunks)
     _bm25_indexes.pop(store, None)
     return len(chunks)
 
@@ -255,9 +259,10 @@ def remove_document(name: str, vector_store: Any = None) -> None:
         store = get_vector_store()
         delete_source(name, vector_store=store)
         prefix = f"{config.COLLECTION_NAME}-"
-        for collection in store.client.get_collections().collections:
-            if collection.name.startswith(prefix) and collection.name != store.collection_name:
-                store.client.delete(collection_name=collection.name, points_selector=_source_filter(name))
+        with _store_lock:
+            for collection in store.client.get_collections().collections:
+                if collection.name.startswith(prefix) and collection.name != store.collection_name:
+                    store.client.delete(collection_name=collection.name, points_selector=_source_filter(name))
     (config.DOCUMENTS_DIR / name).unlink(missing_ok=True)
 
 
@@ -284,7 +289,8 @@ def _source_filter(source: str):
 
 def delete_source(source: str, vector_store: Any = None) -> None:
     store = vector_store or get_vector_store()
-    store.client.delete(collection_name=store.collection_name, points_selector=_source_filter(source))
+    with _store_lock:
+        store.client.delete(collection_name=store.collection_name, points_selector=_source_filter(source))
     _bm25_indexes.pop(store, None)
 
 
@@ -293,16 +299,17 @@ def list_sources(vector_store: Any = None) -> dict[str, int]:
     store = vector_store or get_vector_store()
     counts: dict[str, int] = {}
     offset = None
-    while True:
-        points, offset = store.client.scroll(
-            collection_name=store.collection_name, limit=256, offset=offset, with_payload=["metadata"]
-        )
-        for point in points:
-            source = (point.payload or {}).get("metadata", {}).get("source")
-            if source:
-                counts[source] = counts.get(source, 0) + 1
-        if offset is None:
-            return counts
+    with _store_lock:
+        while True:
+            points, offset = store.client.scroll(
+                collection_name=store.collection_name, limit=256, offset=offset, with_payload=["metadata"]
+            )
+            for point in points:
+                source = (point.payload or {}).get("metadata", {}).get("source")
+                if source:
+                    counts[source] = counts.get(source, 0) + 1
+            if offset is None:
+                return counts
 
 
 def _bm25_index(store: Any) -> tuple[BM25, dict[str, Document]]:
@@ -311,16 +318,17 @@ def _bm25_index(store: Any) -> tuple[BM25, dict[str, Document]]:
         if store not in _bm25_indexes:
             chunks: dict[str, Document] = {}
             offset = None
-            while True:
-                points, offset = store.client.scroll(
-                    collection_name=store.collection_name, limit=256, offset=offset, with_payload=True
-                )
-                for point in points:
-                    payload = point.payload or {}
-                    metadata = {**payload.get("metadata", {}), "_id": str(point.id)}
-                    chunks[str(point.id)] = Document(page_content=payload.get("page_content", ""), metadata=metadata)
-                if offset is None:
-                    break
+            with _store_lock:
+                while True:
+                    points, offset = store.client.scroll(
+                        collection_name=store.collection_name, limit=256, offset=offset, with_payload=True
+                    )
+                    for point in points:
+                        payload = point.payload or {}
+                        metadata = {**payload.get("metadata", {}), "_id": str(point.id)}
+                        chunks[str(point.id)] = Document(page_content=payload.get("page_content", ""), metadata=metadata)
+                    if offset is None:
+                        break
             _bm25_indexes[store] = (BM25({i: d.page_content for i, d in chunks.items()}), chunks)
         return _bm25_indexes[store]
 
@@ -329,7 +337,8 @@ def search(query: str, k: int = 4, vector_store: Any = None) -> list[Document]:
     """Hybride Suche: Embeddings (Bedeutung) und BM25 (exakte Begriffe), zusammengeführt per Reciprocal Rank Fusion.
     Mit RETRIEVAL_MODE=dense nur Embeddings, z. B. zum Vergleich."""
     store = vector_store or get_vector_store()
-    dense = store.similarity_search(query, k=SEARCH_CANDIDATES if config.RETRIEVAL_MODE == "hybrid" else k)
+    with _store_lock:
+        dense = store.similarity_search(query, k=SEARCH_CANDIDATES if config.RETRIEVAL_MODE == "hybrid" else k)
     if config.RETRIEVAL_MODE != "hybrid":
         return dense[:k]
 

@@ -1,5 +1,7 @@
 from pathlib import Path
 
+import importlib
+
 import pytest
 from fastapi.testclient import TestClient
 from langchain_core.language_models.fake_chat_models import FakeMessagesListChatModel
@@ -177,3 +179,42 @@ def test_aborted_browser_requests_are_not_logged_as_errors():
         asyncio.run(call(chainlit_like, {"type": "http.request", "body": b""}))
     with pytest.raises(RuntimeError):
         asyncio.run(call(broken, {"type": "http.disconnect"}))  # Trennung nie gelesen: ebenfalls sichtbar
+
+
+def test_documents_panel_needs_open_chat_session():
+    """/documents/panel (Buch-Symbol) ohne laufende Chainlit-Sitzung: verständlicher Fehler statt 500."""
+    client = TestClient(api_server.app)
+    response = client.post("/documents/panel")
+    assert response.status_code == 409 and "Chat-Sitzung" in response.json()["detail"]
+
+
+def test_documents_panel_opens_sidebar_of_own_session(monkeypatch):
+    """/documents/panel öffnet die Seitenleiste genau der Sitzung aus dem Chainlit-Cookie."""
+    # chainlit.context ist als Paket-Attribut ein LazyProxy (Chainlit-Kontext), patchen braucht das echte Modul.
+    chainlit_context = importlib.import_module("chainlit.context")
+    chainlit_session = importlib.import_module("chainlit.session")
+
+    import documents_panel
+
+    class FakeSession:  # user=None: ohne AD gehört die Sitzung dem Aufrufer
+        user = None
+
+    opened = []
+
+    async def record_open():
+        opened.append(True)
+
+    monkeypatch.setattr(chainlit_session.WebsocketSession, "get_by_id", staticmethod(lambda sid: FakeSession() if sid else None))
+    monkeypatch.setattr(chainlit_context, "init_ws_context", lambda session: None)
+    monkeypatch.setattr(documents_panel, "open_panel", record_open)
+    client = TestClient(api_server.app)
+    response = client.post("/documents/panel", cookies={api_server.CL_SESSION_COOKIE: "s123"})
+    assert response.status_code == 200 and response.json() == {"status": "ok"} and opened == [True]
+    # Sitzung eines anderen Nutzers darf niemand übernehmen (Cookie erraten reicht nicht)
+    class FakeOtherSession:
+        user = type("U", (), {"identifier": "jemand anderes"})
+
+    monkeypatch.setattr(chainlit_session.WebsocketSession, "get_by_id", staticmethod(lambda sid: FakeOtherSession()))
+    monkeypatch.setattr(api_server, "_token_user", lambda request: type("U", (), {"identifier": "ich"})())
+    response = client.post("/documents/panel", cookies={api_server.CL_SESSION_COOKIE: "s123"})
+    assert response.status_code == 401 and "anderen Nutzer" in response.json()["detail"]

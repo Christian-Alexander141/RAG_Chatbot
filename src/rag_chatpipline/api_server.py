@@ -2,6 +2,7 @@ import asyncio
 import logging
 import os
 import secrets
+import sys
 import tempfile
 from pathlib import Path
 from typing import Any, Optional
@@ -18,6 +19,9 @@ from . import ad_auth, config, knowledge_base
 
 logger = logging.getLogger(__name__)
 UI_DIR = Path(__file__).resolve().parents[1] / "ui"
+# Wie main.py für src/: Die Oberflächen-Module (documents_panel) lassen sich so importieren.
+if str(UI_DIR) not in sys.path:
+    sys.path.insert(0, str(UI_DIR))
 # Muss vor dem ersten Chainlit-Import stehen: Chainlit liest Konfiguration und public/ von hier.
 os.environ.setdefault("CHAINLIT_APP_ROOT", str(UI_DIR))
 
@@ -321,6 +325,34 @@ def delete_document(name: str, request: Request) -> None:
     if not _admin_rights(request):
         raise HTTPException(status_code=403, detail="Dokumente löschen dürfen nur Admins.")
     knowledge_base.remove_document(name)
+
+
+CL_SESSION_COOKIE = "X-Chainlit-Session-id"  # setzt Chainlit, sobald die Oberfläche verbunden ist
+
+
+@app.post("/documents/panel")
+async def open_documents_panel(request: Request) -> dict[str, str]:
+    """Öffnet die Wissensquellen-Seitenleiste der laufenden Chat-Sitzung (Buch-Symbol der Oberfläche).
+
+    Chainlit kann die Seitenleiste nur serverseitig öffnen; die zugehörige Sitzung steht im
+    HttpOnly-Cookie von Chainlit. Mit AD gilt wie beim Chat: nur angemeldete Konten (LoginGuard),
+    und die Sitzung muss dem aufrufenden Nutzer gehören.
+    """
+    from chainlit.context import init_ws_context
+    from chainlit.session import WebsocketSession
+
+    import documents_panel
+
+    session = WebsocketSession.get_by_id(request.cookies.get(CL_SESSION_COOKIE) or "")
+    if session is None:
+        raise HTTPException(status_code=409, detail="Keine offene Chat-Sitzung. Bitte die Oberfläche neu laden.")
+    user = _token_user(request)
+    if user is not None and (getattr(session, "user", None) is None
+                             or session.user.identifier != user.identifier):
+        raise HTTPException(status_code=401, detail="Diese Chat-Sitzung gehört einem anderen Nutzer.")
+    init_ws_context(session)
+    await documents_panel.open_panel()
+    return {"status": "ok"}
 
 
 @app.get("/files/{name:path}")

@@ -27,7 +27,9 @@ VIDEOS_DIR = WORKSPACE_DIR / "AIvideos"
 # Bilder, die an eine Chat-Nachricht angehängt werden (z. B. für eigene neuronale Netze oder Bild-zu-Video)
 UPLOADS_DIR = WORKSPACE_DIR / "Uploads"
 MEMORY_DIR = ROOT / "memory"
-QDRANT_PATH = MEMORY_DIR / "qdrant"
+# Der lokale Qdrant-Speicher erlaubt nur einen Client je Ordner: Wer eine zweite Instanz nebenbei
+# startet (z. B. zum Testen), gibt ihr mit QDRANT_PATH einen eigenen Speicherort.
+QDRANT_PATH = Path(os.getenv("QDRANT_PATH", MEMORY_DIR / "qdrant")).resolve()
 COLLECTION_NAME = "documents"
 
 # Bildgenerierung: "flux" (lokal via diffusers) oder "mock" (Platzhalterbild zum Testen)

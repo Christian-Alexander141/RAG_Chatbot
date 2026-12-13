@@ -1,7 +1,8 @@
 """Chainlit-Oberfläche für den Firmen-Chatbot.
 
 - Linke Seitenleiste: alte Chats (Chainlit-Historie, gespeichert in SQLite)
-- Rechte Seitenleiste "Wissensquellen": Dokumente hochladen, ansehen und entfernen
+- Rechte Seitenleiste "Wissensquellen", geöffnet über das Buch-Symbol neben dem Eingabefeld:
+  Dokumente hochladen, ansehen und entfernen (nicht mehr automatisch bei jedem neuen Chat)
 - Antworten werden gestreamt, die Arbeitsschritte des Agenten erscheinen als Schritte
 - Benutzermenü > Einstellungen: Sprach-, Bild- und Videomodelle für Chat und Agenten wählen (pro Nutzer gespeichert)
 - Angehängte Dateien: Dokumente gehen in die Wissensbasis, alles andere (z. B. Bilder) nach workspace/Uploads/.
@@ -36,7 +37,8 @@ logger = logging.getLogger(__name__)
 
 HELP = (
     "Ich beantworte Fragen zu euren Dokumenten, arbeite mit Dateien im Workspace und erzeuge Bilder und Videos.\n\n"
-    "- **Dokumente** verwaltest du in der Seitenleiste *Wissensquellen* (rechts). Du kannst auch eine Datei "
+    "- **Dokumente** verwaltest du über das Buch-Symbol neben dem Eingabefeld (Seitenleiste "
+    "*Wissensquellen*): hochladen, ansehen und entfernen. Du kannst auch eine Datei "
     "an eine Nachricht anhängen. Ein Dokument direkt bekommst du z. B. mit *„Gib mir die Reisekostenrichtlinie“*.\n"
     "- **Videos** mit Ton: *„Erstelle ein Video von …“* oder nach einem Bild *„Animiere das Bild“*. "
     "Das dauert einige Minuten.\n"
@@ -98,13 +100,6 @@ else:
         return cl.User(identifier=headers.get("x-forwarded-user") or "lokal", metadata={"provider": "header"})
 
 
-async def _open_documents_panel() -> None:
-    await cl.ElementSidebar.set_title("Wissensquellen")
-    # Nur eine Anzeige: Die API prüft selbst, wer löschen darf.
-    panel = cl.CustomElement(name="DocumentsPanel", props={"canDelete": _admin_rights()})
-    await cl.ElementSidebar.set_elements([panel])
-
-
 def _user_id() -> str:
     user = cl.user_session.get("user")
     return user.identifier if user else "lokal"
@@ -143,7 +138,6 @@ async def _has_access() -> bool:
     cl.user_session.set("groups", access.groups)
     if previous is not None and previous != access.admin:
         await _send_settings()  # z. B. keine Cloud-Modelle mehr: Auswahl und gewählte Modelle neu
-        await _open_documents_panel()  # Löschknöpfe passend zur Rolle
     return True
 
 
@@ -219,7 +213,6 @@ async def settings_update(settings: dict) -> None:
         except Exception as exc:
             note.content = f"⚠️ Das Embedding-Modell konnte nicht gewechselt werden: {exc}"
         await note.update()
-        await _open_documents_panel()
 
     # Plugins an- und abschalten (Schalter aus _send_settings). Gilt für alle Nutzer, nur Admins dürfen.
     if _admin_rights():
@@ -249,7 +242,6 @@ async def start() -> None:
     if not await _has_access():
         return
     await _send_settings()
-    await _open_documents_panel()
     text = HELP
     networks = await cl.make_async(neural_networks.labels)()
     if networks:
@@ -260,12 +252,7 @@ async def start() -> None:
     if mine:
         text += ("\n- **Automatisierungen (Plugins):** " + ", ".join(mine)
                  + ". Einfach im Chat darum bitten, z. B. „Leg einen Lead für die Firma Müller an“.")
-    await cl.Message(text, actions=[cl.Action(name="open_documents", payload={}, label="Wissensquellen öffnen")]).send()
-
-
-@cl.action_callback("open_documents")
-async def open_documents(action: cl.Action) -> None:
-    await _open_documents_panel()
+    await cl.Message(text).send()  # Wissensquellen öffnet das Buch-Symbol neben dem Eingabefeld
 
 
 @cl.on_chat_resume
@@ -283,7 +270,6 @@ async def resume(thread: ThreadDict) -> None:
     await cl.make_async(seed_history)(thread["id"], exchanges, None, models.agent,
                                       cl.user_session.get("groups"))
     cl.user_session.set("thread_named", True)
-    await _open_documents_panel()
 
 
 def _save_upload(source: Path, name: str) -> Path:

@@ -8,6 +8,7 @@
 // ruft das Plugin dann wie immer auf, die Antwort erscheint im Chat.
 (function () {
   const BUTTON_ID = "plugins-menu-button";
+  const DOCS_BUTTON_ID = "documents-panel-button";
   const MENU_ID = "plugins-menu";
   const OVERLAY_ID = "plugins-overlay";
   // Lucide "puzzle", 24x24, gleiche Strichstärke wie das Zahnrad (Lucide "settings") im Composer
@@ -20,6 +21,14 @@
     "a1 1 0 0 1 .474 1.68l-1.683 1.682a2.414 2.414 0 0 1-3.414 0L8.61 19.61a1 1 0 0 0-1.68.474" +
     "a2.5 2.5 0 1 1-3.014-3.015a1 1 0 0 0 .474-1.68l-1.683-1.682a2.414 2.414 0 0 1 0-3.414L4.39 8.61" +
     "a1 1 0 0 1 1.68.474a2.5 2.5 0 1 0 3.014-3.015a1 1 0 0 1-.474-1.68l1.683-1.682a2.414 2.414 0 0 1 3.414 0z\"/>" +
+    "</svg>";
+  // Lucide "book-open", 24x24 — Symbol für die Wissensquellen (Dokumente hochladen)
+  const BOOK =
+    '<svg xmlns="http://www.w3.org/2000/svg" width="24" height="24" viewBox="0 0 24 24" fill="none" ' +
+    'stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" class="!size-6" ' +
+    'aria-hidden="true">' +
+    '<path d="M12 7v14m-9-3a1 1 0 0 1-1-1V4a1 1 0 0 1 1-1h5a4 4 0 0 1 4 4a4 4 0 0 1 4-4h5a1 1 0 0 1 1 1v13' +
+    'a1 1 0 0 1-1 1h-6a3 3 0 0 0-3 3a3 3 0 0 0-3-3z"/>' +
     "</svg>";
 
   let pluginsCache = null; // {name, label, description, arguments}[]
@@ -92,6 +101,38 @@
     button.addEventListener("click", toggleMenu);
     if (gear) gear.after(button); // direkt neben dem Zahnrad, gleiche Größe
     else host.appendChild(button);
+  }
+
+  function addDocumentsButton() {
+    if (document.getElementById(DOCS_BUTTON_ID)) return;
+    const anchor = document.getElementById(BUTTON_ID) || gearButton();
+    if (!anchor) return;
+    const button = anchor.cloneNode(false);
+    button.id = DOCS_BUTTON_ID;
+    button.type = "button";
+    button.disabled = false;
+    button.innerHTML = BOOK;
+    button.setAttribute("aria-label", "Wissensquellen (Dokumente hochladen)");
+    button.title = "Wissensquellen (Dokumente hochladen)";
+    button.addEventListener("click", openDocumentsPanel);
+    anchor.after(button); // direkt neben dem Plugin-Symbol, gleiche Größe
+  }
+
+  async function openDocumentsPanel() {
+    // POST /documents/panel öffnet die Seitenleiste über die laufende Chat-Sitzung (Cookie von Chainlit).
+    const button = document.getElementById(DOCS_BUTTON_ID);
+    if (button) button.disabled = true;
+    try {
+      const response = await fetch("/documents/panel", { method: "POST", credentials: "same-origin" });
+      if (!response.ok) {
+        const detail = (await response.json().catch(() => ({}))).detail;
+        alert(detail || "Die Wissensquellen lassen sich gerade nicht öffnen.");
+      }
+    } catch (error) {
+      alert("Die Wissensquellen lassen sich gerade nicht öffnen.");
+    } finally {
+      if (button) button.disabled = false;
+    }
   }
 
   function closeMenu() {
@@ -362,7 +403,12 @@
   });
   window.addEventListener("resize", closeMenu); // Menü nicht vom Knopf entkoppeln lassen
 
-  // Der Knopf muss nach jedem Neuaufbau der Oberfläche wieder daneben stehen (neuer Chat, Anmeldung).
-  new MutationObserver(addButton).observe(document.body, { childList: true, subtree: true });
-  addButton();
+  function installButtons() {
+    addButton();
+    addDocumentsButton();
+  }
+
+  // Die Knöpfe müssen nach jedem Neuaufbau der Oberfläche wieder daneben stehen (neuer Chat, Anmeldung).
+  new MutationObserver(installButtons).observe(document.body, { childList: true, subtree: true });
+  installButtons();
 })();
