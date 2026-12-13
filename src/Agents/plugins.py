@@ -31,13 +31,14 @@ from typing import Any, Optional, Sequence, Union
 from langchain_core.tools import BaseTool, StructuredTool
 from langchain_core.tools.base import create_schema_from_function
 
-from rag_chatpipline import config
+from rag_chatpipline import app_settings, config
 
 logger = logging.getLogger(__name__)
 
 NAME_PATTERN = re.compile(r"^[a-z][a-z0-9_]{0,63}$")
 PLUGIN_FILE = "plugin.py"
 _PACKAGE = "user_plugins"  # unter diesem Namen werden die Plugin-Ordner importiert
+DISABLED_KEY = "disabled_plugins"  # Eintrag in memory/app_settings.json: Namen der abgeschalteten Plugins
 
 
 @dataclass
@@ -77,7 +78,8 @@ class Plugin:
     description: str = ""
     #: Dateien im Plugin-Ordner, ohne die das Plugin nicht angeboten wird, z. B. ["config.json"].
     required_files: Sequence[str] = ()
-    #: False = Plugin wird nicht angeboten (zum vorübergehenden Abschalten).
+    #: False = Plugin wird nicht angeboten. Abschalten im Code oder, ohne Codeänderung, in den
+    #: Einstellungen der Oberfläche (dort können es Admins für alle Nutzer an- und abschalten).
     enabled: bool = True
 
     #: Ordner des Plugins. Setzt der Lader, bevor setup() aufgerufen wird.
@@ -288,12 +290,35 @@ def as_tool(plugin: Plugin) -> BaseTool:
     )
 
 
+# === An- und Abschalten (Einstellungen der Oberfläche) ===
+def disabled_names() -> set[str]:
+    """Namen der abgeschalteten Plugins. Gilt für alle Nutzer, gespeichert in memory/app_settings.json."""
+    stored = app_settings.get(DISABLED_KEY) or []
+    return {name for name in stored if isinstance(name, str)}
+
+
+def set_enabled(name: str, enabled: bool) -> None:
+    """Schaltet ein Plugin global an oder aus (Einstellungen der Oberfläche, gilt für alle Nutzer).
+
+    Aufrufer prüfen selbst, ob der Nutzer das darf; der Name sollte einem einsatzbereiten Plugin
+    gehören. Ungültige Einträge in der Datei ignoriert der Lader.
+    """
+    current = disabled_names()
+    if enabled:
+        current.discard(name)
+    else:
+        current.add(name)
+    app_settings.put(DISABLED_KEY, sorted(current))
+    reset()
+
+
 # === Zwischenspeicher für die laufende App ===
-_cache: Optional[tuple[list[Plugin], list[PluginStatus], list[BaseTool]]] = None
+# (alle gefundenen, aktiven, Statusmeldungen, aktive Tools) — wird einmalig eingelesen
+_cache: Optional[tuple[list[Plugin], list[Plugin], list[PluginStatus], list[BaseTool]]] = None
 _cache_lock = threading.Lock()
 
 
-def _loaded() -> tuple[list[Plugin], list[PluginStatus], list[BaseTool]]:
+def _loaded() -> tuple[list[Plugin], list[Plugin], list[PluginStatus], list[BaseTool]]:
     global _cache
     with _cache_lock:
         if _cache is None:
@@ -301,26 +326,42 @@ def _loaded() -> tuple[list[Plugin], list[PluginStatus], list[BaseTool]]:
             from .tools import TOOLS  # Namen der eingebauten Tools ebenso
 
             found, statuses = discover(reserved=[t.name for t in TOOLS + neural_networks.tools()])
-            _cache = (found, statuses, [as_tool(p) for p in found])
+            disabled = disabled_names()
+            for status in statuses:
+                if status.ready and status.name in disabled:
+                    status.message = "in den Einstellungen deaktiviert (gilt für alle Nutzer)"
+            active = [p for p in found if p.name not in disabled]
+            _cache = (found, active, statuses, [as_tool(p) for p in active])
         return _cache
 
 
-def plugins() -> list[Plugin]:
+def all_plugins() -> list[Plugin]:
+    """Alle einsatzbereiten Plugins, auch die in den Einstellungen deaktivierten (z. B. für die Oberfläche)."""
     return list(_loaded()[0])
 
 
-def statuses() -> list[PluginStatus]:
+def plugins() -> list[Plugin]:
+    """Aktive Plugins; in den Einstellungen deaktivierte fehlen hier."""
     return list(_loaded()[1])
 
 
-def tools() -> list[BaseTool]:
-    """Alle einsatzbereiten Plugins als Tools, zum Anhängen an create_agent(tools=...)."""
+def find(name: str) -> Optional[Plugin]:
+    """Plugin nach Tool-Name suchen, auch wenn es deaktiviert ist (für --plugin und die Einstellungen)."""
+    return next((p for p in _loaded()[0] if p.name == name), None)
+
+
+def statuses() -> list[PluginStatus]:
     return list(_loaded()[2])
 
 
+def tools() -> list[BaseTool]:
+    """Alle aktiven Plugins als Tools, zum Anhängen an create_agent(tools=...)."""
+    return list(_loaded()[3])
+
+
 def labels() -> dict[str, str]:
-    """{Tool-Name: Anzeigename} für die Arbeitsschritte in der Oberfläche."""
-    return {p.name: p.label for p in plugins()}
+    """{Tool-Name: Anzeigename} für die Arbeitsschritte und die Einstellungen. Auch deaktivierte."""
+    return {p.name: p.label for p in _loaded()[0]}
 
 
 def prompt_section() -> str:
@@ -357,7 +398,7 @@ def cli(name: Optional[str] = None, arguments: str = "{}") -> int:
     if not name:
         return 0 if all(s.ready for s in found) else 1
 
-    plugin = next((p for p in plugins() if p.name == name), None)
+    plugin = find(name)
     if plugin is None:
         print(f"\nPlugin '{name}' ist nicht einsatzbereit oder unbekannt.")
         return 1

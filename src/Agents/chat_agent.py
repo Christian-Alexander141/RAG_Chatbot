@@ -134,6 +134,12 @@ def get_agent(model_name: Optional[str] = None):
     return _agents[name]
 
 
+def reset_agents() -> None:
+    """Wirft die gebauten Agenten weg: Der nächste Chat bindet die Tools neu ein, z. B. wenn in den
+    Einstellungen ein Plugin an- oder abgeschaltet wurde. Verläufe bleiben erhalten."""
+    _agents.clear()
+
+
 def get_chat_model(name: Optional[str] = None, agent_name: Optional[str] = None):
     key = (name or config.CHAT_MODEL, agent_name or config.AGENT_MODEL)
     if key not in _chat_models:

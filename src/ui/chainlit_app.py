@@ -21,12 +21,12 @@ from typing import Optional
 import chainlit as cl
 from chainlit.config import config as chainlit_config
 from chainlit.data import get_data_layer
-from chainlit.input_widget import Select
+from chainlit.input_widget import Select, Switch
 from chainlit.types import InputAudioChunk, ThreadDict
 
 import user_settings
 from Agents import neural_networks, plugins, speech
-from Agents.chat_agent import chat_stream, seed_history
+from Agents.chat_agent import chat_stream, reset_agents, seed_history
 from Agents.models import ModelChoice, image_models, language_models, video_models
 from history_db import create_data_layer
 from rag_chatpipline import ad_auth, config, knowledge_base
@@ -173,6 +173,16 @@ async def _send_settings() -> None:
         label, description = EMBEDDING_LABEL
         widgets.append(Select(id="embedding", label=label, values=values, initial_value=initial,
                               description=description))
+
+        # Plugins an- und abschalten: gilt ebenfalls für alle Nutzer, deshalb ebenfalls nur für Admins.
+        disabled = plugins.disabled_names()
+        labels = plugins.labels()
+        for status in plugins.statuses():
+            if not status.ready:
+                continue  # schadhafte Plugins bekommen keinen Schalter, siehe --mode plugins
+            label = labels.get(status.name, status.name)
+            widgets.append(Switch(id=f"plugin_{status.name}", label=f"Plugin: {label}",
+                                  initial=status.name not in disabled))
     await cl.ChatSettings(widgets).send()
 
 
@@ -200,6 +210,28 @@ async def settings_update(settings: dict) -> None:
         await note.update()
         await _open_documents_panel()
 
+    # Plugins an- und abschalten (Schalter aus _send_settings). Gilt für alle Nutzer, nur Admins dürfen.
+    if _admin_rights():
+        known = {s.name for s in plugins.statuses() if s.ready}
+        changes: list[tuple[str, bool]] = []
+        for name in known:
+            key = f"plugin_{name}"
+            if key not in settings:
+                continue
+            wanted = bool(settings.get(key))
+            if wanted != (name not in plugins.disabled_names()):
+                await cl.make_async(plugins.set_enabled)(name, wanted)
+                changes.append((plugins.labels().get(name, name), wanted))
+        if changes:
+            await cl.make_async(reset_agents)()
+            activated = ", ".join(label for label, on in changes if on)
+            deactivated = ", ".join(label for label, on in changes if not on)
+            parts = [f"**{activated}** aktiviert"] if activated else []
+            if deactivated:
+                parts.append(f"**{deactivated}** deaktiviert")
+            await cl.Message("Plugins geändert (gilt für alle Nutzer): " + " und ".join(parts)
+                             + ". Neue Anfragen nutzen die Auswahl sofort.").send()
+
 
 @cl.on_chat_start
 async def start() -> None:
@@ -212,9 +244,9 @@ async def start() -> None:
     if networks:
         text += ("\n- **Eigene neuronale Netze:** " + ", ".join(networks.values())
                  + ". Bilder oder Dateien dafür hängst du einfach an die Nachricht an.")
-    automations = await cl.make_async(plugins.labels)()
-    if automations:
-        text += ("\n- **Automatisierungen (Plugins):** " + ", ".join(automations.values())
+    active = await cl.make_async(plugins.plugins)()
+    if active:
+        text += ("\n- **Automatisierungen (Plugins):** " + ", ".join(p.label for p in active)
                  + ". Einfach im Chat darum bitten, z. B. „Leg einen Lead für die Firma Müller an“.")
     await cl.Message(text, actions=[cl.Action(name="open_documents", payload={}, label="Wissensquellen öffnen")]).send()
 

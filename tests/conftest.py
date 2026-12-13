@@ -29,10 +29,12 @@ def no_user_networks(tmp_path, monkeypatch):
 
 @pytest.fixture(autouse=True)
 def no_user_plugins(tmp_path, monkeypatch):
-    """Tests sehen nie die echten Plugins unter plugins/, nur die, die ein Test selbst anlegt."""
+    """Tests sehen nie die echten Plugins unter plugins/, nur die, die ein Test selbst anlegt.
+    An/Aus liegt in memory/app_settings.json — auch das geht an das Testverzeichnis."""
     from Agents import plugins
 
     monkeypatch.setattr(config, "PLUGINS_DIR", tmp_path / "plugins")
+    monkeypatch.setattr(config, "MEMORY_DIR", tmp_path / "memory")
     plugins.reset()
     yield
     plugins.reset()

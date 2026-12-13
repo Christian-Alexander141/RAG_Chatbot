@@ -175,7 +175,7 @@ das Plugin selbst; unter den Arbeitsschritten erscheint der `label`-Name.
 | `label` | nein | Anzeigename in der Oberfläche. Leer = `name`. |
 | `description` | ja | Wofür das Plugin da ist und wann der Agent es aufrufen soll. |
 | `required_files` | nein | Dateien im Plugin-Ordner, ohne die das Plugin nicht angeboten wird. |
-| `enabled` | nein | `False` = Plugin wird nicht angeboten (zum Abschalten ohne Löschen). |
+| `enabled` | nein | `False` = Plugin wird nicht angeboten (Abschalten im Code). Ohne Codeänderung geht das auch in der Oberfläche, siehe Abschnitt 7. |
 
 ### Methoden
 
@@ -247,7 +247,26 @@ Zustände im Plugin hält, braucht sich also nicht um Absicherung zu kümmern.
   dort normal mit `pathlib` arbeiten. Der Nutzer kommt über die Dateiansicht an die Dateien.
 - **Bilder** im Chat anzeigen: `PluginResult` mit `self.new_image_path()`.
 
-## 7. Grenzen und Sicherheit
+## 7. Plugins an- und abschalten
+
+Es gibt zwei Wege:
+
+- **Im Code** (für Entwickler): `enabled = False` in der Klasse oder `required_files` nicht erfüllt.
+  Das Plugin wird gar nicht erst angeboten; der Status steht bei `--mode plugins`.
+- **In der Oberfläche** (für Admins, ohne Codeänderung): Im Dialog *Einstellungen* (Benutzermenü oben
+  rechts) steht für jedes einsatzbereite Plugin ein Schalter „Plugin: …". Er gilt **für alle Nutzer**
+  und wird in `memory/app_settings.json` gespeichert — wie beim Embedding-Modell dürfen das mit
+  Active Directory nur Admins, ohne AD jeder.
+
+Abgeschaltete Plugins verschwinden aus dem Werkzeug-Agenten (und aus der Willkommensnachricht); der
+Chat nutzt die neue Auswahl ab der nächsten Anfrage, ohne Neustart. Direkt testen lässt sich ein
+abgeschaltetes Plugin weiterhin:
+
+```
+python main.py --mode plugins --plugin vertrieb_leads --args '{"aktion": "auflisten"}'
+```
+
+## 8. Grenzen und Sicherheit
 
 - Der Workspace ist der sichere Bereich für Ein- und Ausgaben. Pfade außerhalb werden abgelehnt.
 - Tools, die in fremde Systeme schreiben (echter E-Mail-Versand, CRM-Schnittstellen), brauchen Zugänge

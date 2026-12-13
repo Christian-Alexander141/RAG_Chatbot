@@ -238,6 +238,37 @@ def test_cli_lists_plugins_and_runs_one(workspace, capsys):
     assert plugins.cli("begruessen", '{"falsch": 1}') == 1
 
 
+def test_plugins_can_be_disabled_via_settings(workspace):
+    write_plugin(config.PLUGINS_DIR, "begruessung", BEGRUESSUNG, **{"helfer.py": 'GRUSS = "Hallo"\n'})
+    assert [t.name for t in plugins.tools()] == ["begruessen"]
+    assert "begruessen" in plugins.prompt_section()
+
+    plugins.set_enabled("begruessen", False)
+    assert plugins.tools() == [] and plugins.plugins() == []
+    assert "begruessen" not in plugins.prompt_section()
+    assert plugins.labels()["begruessen"] == "Begrüßen"  # Einstellungen zeigen das Label trotzdem
+    status = {s.folder: s for s in plugins.statuses()}["begruessung"]
+    assert status.ready and "deaktiviert" in status.message
+    assert plugins.find("begruessen") is not None  # zum direkten Testen (--plugin) bleibt es aufrufbar
+
+    plugins.set_enabled("begruessen", True)
+    assert [t.name for t in plugins.tools()] == ["begruessen"]
+
+
+def test_disabled_setting_survives_reload_and_agents_rebuild(workspace):
+    write_plugin(config.PLUGINS_DIR, "begruessung", BEGRUESSUNG, **{"helfer.py": 'GRUSS = "Hallo"\n'})
+    chat_agent._agents["dummy"] = object()
+
+    plugins.set_enabled("begruessen", False)
+    plugins.reset()
+    assert plugins.tools() == []  # auch nach dem Neuladen deaktiviert
+
+    plugins.set_enabled("begruessen", True)
+    assert len(plugins.tools()) == 1
+    chat_agent.reset_agents()
+    assert not chat_agent._agents  # der nächste Chat bindet die aktuelle Tool-Auswahl neu ein
+
+
 def test_shipped_example_plugins_are_ready_and_run(workspace, monkeypatch):
     """Die Beispiel-Plugins aus plugins/ müssen ohne Nacharbeit funktionieren."""
     monkeypatch.setattr(config, "PLUGINS_DIR", config.ROOT / "plugins")
