@@ -1,6 +1,7 @@
 """Wissensbasis: eigene Dokumente einlesen, in Qdrant indexieren und durchsuchen."""
 from __future__ import annotations
 
+import atexit
 import logging
 import re
 import shutil
@@ -80,6 +81,27 @@ def _get_client():
         config.QDRANT_PATH.mkdir(parents=True, exist_ok=True)
         _client = QdrantClient(path=str(config.QDRANT_PATH))  # der lokale Modus erlaubt nur einen Client je Ordner
     return _client
+
+
+def close() -> None:
+    """Schließt den lokalen Qdrant-Speicher. Läuft beim Beenden (atexit), auch nach Strg+C.
+
+    Ohne das räumt Python den Client erst auf, wenn das Importsystem schon abgebaut ist, und
+    qdrant_client meldet dann "ImportError: sys.meta_path is None" — harmlos, aber hässlich.
+    """
+    global _client, _vector_store
+    with _store_lock:
+        if _client is None:
+            return
+        try:
+            _client.close()
+        except Exception:
+            logger.warning("Qdrant-Speicher ließ sich beim Beenden nicht schließen", exc_info=True)
+        _client = None
+        _vector_store = None  # gehört zum Client; der nächste Zugriff baut beide neu auf
+
+
+atexit.register(close)
 
 
 def _make_embeddings(model: str):
