@@ -25,7 +25,7 @@ from langchain.agents.middleware import ModelRequest, dynamic_prompt
 from langchain_core.messages import AIMessage, BaseMessage, HumanMessage, SystemMessage, ToolMessage
 from langgraph.checkpoint.memory import InMemorySaver
 
-from rag_chatpipline import config, knowledge_base
+from rag_chatpipline import config, knowledge_base, ollama_models
 
 from . import document_lookup, image_agent, neural_networks, plugins, video_agent
 from .models import ModelChoice
@@ -49,16 +49,22 @@ Werkzeuge:
 - generate_video: Für Videowünsche. Beschreibe das gewünschte Video. Es wird dem Nutzer
   automatisch angezeigt."""
 
-CHAT_PROMPT = """Du bist der interne Assistent des Unternehmens und läufst vollständig lokal.
-Antworte immer auf Deutsch, freundlich, sachlich und präzise.
+CHAT_PROMPT = """Du bist der interne Assistent des Unternehmens und antwortest auf Deutsch, freundlich, sachlich und präzise.
 
-Zur aktuellen Nutzerfrage bekommst du Material: Treffer aus den Firmendokumenten, Ergebnisse von
-Werkzeugen (Dateien, Bilder, Videos, eigene neuronale Netze) und den Entwurf eines Hilfsagenten. Schreibe daraus die endgültige Antwort.
+Schreibe die endgültige Antwort aus dem Material zur aktuellen Frage: Treffer aus den Firmendokumenten,
+Ergebnisse von Werkzeugen (Dateien, Bilder, Videos, neuronale Netze) und der Entwurf des Hilfsagenten.
 Im Gesprächsverlauf stehen die früheren Fragen und Antworten: Behandle Rückfragen ("und was gilt dort?",
-"welche der drei?") als Fortsetzung, nicht als neue Frage, und beziehe dich auf den Verlauf.
+"welche der drei?") als Fortsetzung und beziehe dich auf den Verlauf.
 Erfinde nichts dazu. Nenne bei Firmenwissen die Quelle (Dateiname). Sag nur, dass du keine Informationen
-hast, wenn weder Gesprächsverlauf noch Material die Frage beantworten. Wurde ein Bild oder Video erzeugt,
-erwähne nur kurz, dass es unten angezeigt wird."""
+hast, wenn weder Gesprächsverlauf noch Material die Frage beantworten.
+
+Beispiel:
+Frage: Was kostet Frühstück auf Reisen?
+Treffer: [Quelle: reisekosten.md, Seite 3] Die Frühstückspauschale beträgt 6 Euro.
+Gute Antwort: Die Frühstückspauschale beträgt 6 Euro (Quelle: reisekosten.md, Seite 3).
+
+Halte die Antwort kurz: erst das Ergebnis, dann höchstens ein Satz Einordnung. Wurde ein Bild oder
+Video erzeugt, erwähne nur kurz, dass es unten angezeigt wird."""
 
 MAX_TOOL_OUTPUT = 1500
 MAX_HISTORY_MESSAGES = 20
@@ -101,18 +107,42 @@ def add_retrieved_context(request: ModelRequest) -> str:
     return f"{agent_prompt(groups)}\n\nTreffer aus den Firmendokumenten:\n{documents}"
 
 
+def _denkt_das_modell(model_name: str) -> bool | None:
+    """Denken (Thinking) einschalten? AGENT_REASONING true/false erzwingt es, sonst automatisch,
+    wenn Ollama dem Modell die Fähigkeit "thinking" meldet. Kann Ollama nicht gefragt werden: None."""
+    if config.AGENT_REASONING is not None:
+        return config.AGENT_REASONING
+    return "thinking" in ollama_models.local_models().get(model_name, [])
+
+
+def _verfuegbares_modell(model_name: str, faehigkeit: str) -> str:
+    """Fällt auf ein installiertes Modell mit der nötigen Fähigkeit zurück, wenn das gewählte fehlt —
+    wie bei den Embedding-Modellen. Ist Ollama nicht erreichbar oder nichts Installiertes passend,
+    bleibt der Name unverändert und die Fehlermeldung kommt wie bisher vom Modellcheck."""
+    installed = ollama_models.local_models()
+    if not installed or model_name in installed:
+        return model_name
+    ersatz = sorted(name for name, kanaele in installed.items() if faehigkeit in kanaele)
+    if not ersatz:
+        return model_name
+    logger.warning("Modell %s ist nicht installiert, nutze stattdessen %s", model_name, ersatz[0])
+    return ersatz[0]
+
+
 def build_agent(model: Any = None, checkpointer: Any = None, tools: Optional[list] = None,
                 model_name: Optional[str] = None, plugin_groups: Optional[Sequence[str]] = None):
     if model is None:
         from langchain_ollama import ChatOllama
 
-        model_name = model_name or config.AGENT_MODEL
+        model_name = _verfuegbares_modell(model_name or config.AGENT_MODEL, "tools")
         knowledge_base.require_ollama_model(model_name)
+        # Temperatur niedrig: Der Agent soll Werkzeuge präzise wählen und nichts erfinden.
         model = ChatOllama(
             model=model_name,
             base_url=config.OLLAMA_BASE_URL,
-            temperature=0.3,
-            reasoning=config.AGENT_REASONING,
+            temperature=0.1,
+            reasoning=_denkt_das_modell(model_name),
+            num_ctx=config.NUM_CTX,
         )
     if tools is None:
         # Eingebaute Tools, eigene neuronale Netze und die für diesen Nutzer erlaubten Plugins.
@@ -134,8 +164,11 @@ def build_chat_model(name: Optional[str] = None, agent_name: Optional[str] = Non
         return None
     from langchain_ollama import ChatOllama
 
+    name = _verfuegbares_modell(name, "completion")
     knowledge_base.require_ollama_model(name)
-    return ChatOllama(model=name, base_url=config.OLLAMA_BASE_URL, temperature=0.3)
+    # Das Writer-Modell formuliert für Menschen: etwas wärmer, Denken nach Fähigkeit des Modells.
+    return ChatOllama(model=name, base_url=config.OLLAMA_BASE_URL, temperature=0.3,
+                      reasoning=_denkt_das_modell(name), num_ctx=config.NUM_CTX)
 
 
 def get_agent(model_name: Optional[str] = None, groups: Optional[Sequence[str]] = None):

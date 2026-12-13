@@ -141,14 +141,14 @@ def run_all(host: str = "0.0.0.0", port: int = 8000) -> None:
 
 def run_cli() -> None:
     parser = argparse.ArgumentParser(description="Zentraler Einstiegspunkt für die RAG-Chatbot-App")
-    parser.add_argument("--mode", choices=["backend", "frontend", "all", "chat", "networks", "plugins", "transcribe", "ad"], default="backend")
+    parser.add_argument("--mode", choices=["backend", "frontend", "all", "chat", "networks", "plugins", "eval", "transcribe", "ad"], default="backend")
     parser.add_argument("--host", default="0.0.0.0")
     parser.add_argument("--port", type=int, default=8000)
     parser.add_argument("--message", default="Hallo")
     parser.add_argument("--chat-id", default=None)
     parser.add_argument("--network", default=None, help="mit --mode networks: dieses eigene Netz direkt aufrufen")
     parser.add_argument("--plugin", default=None, help="mit --mode plugins: dieses Plugin direkt aufrufen")
-    parser.add_argument("--args", default="{}", help='mit --network/--plugin: Argumente als JSON, z. B. \'{"bild": "Uploads/7.png"}\'')
+    parser.add_argument("--args", default="{}", help='mit --network/--plugin/--eval: Argumente als JSON, z. B. \'{"bild": "Uploads/7.png"}\'')
     parser.add_argument("--file", default=None, help="mit --mode transcribe: Audiodatei, die in Text umgewandelt wird")
     parser.add_argument("--user", default=None, help="mit --mode ad: Benutzername für die Probe-Anmeldung am AD")
     args = parser.parse_args()
@@ -175,6 +175,11 @@ def run_cli() -> None:
         from Agents import plugins
 
         raise SystemExit(plugins.cli(args.plugin, args.args))
+
+    if args.mode == "eval":
+        from Agents import evaluate
+
+        raise SystemExit(evaluate.cli(args.args))
 
     if args.mode == "backend":
         run_backend(host=args.host, port=args.port)

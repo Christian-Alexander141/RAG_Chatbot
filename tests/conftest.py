@@ -55,12 +55,15 @@ def workspace(tmp_path, monkeypatch):
 
 
 @pytest.fixture
-def vector_store():
+def vector_store(monkeypatch):
     from langchain_core.embeddings import DeterministicFakeEmbedding
     from langchain_qdrant import QdrantVectorStore
     from qdrant_client import QdrantClient
     from qdrant_client.models import Distance, VectorParams
 
+    # Die Relevanz-Schwelle ist für echte Embedding-Modelle kalibriert; Fake-Embeddings haben
+    # andere Ähnlichkeitswerte — in Tests gilt jeder Treffer.
+    monkeypatch.setattr(config, "RETRIEVAL_MIN_SCORE", 0.0)
     client = QdrantClient(":memory:")
     client.create_collection("t", vectors_config=VectorParams(size=32, distance=Distance.COSINE))
     return QdrantVectorStore(client=client, collection_name="t", embedding=DeterministicFakeEmbedding(size=32))

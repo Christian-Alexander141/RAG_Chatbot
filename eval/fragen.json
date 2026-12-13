@@ -1,0 +1,22 @@
+[
+  {
+    "frage": "Was steht in den Firmendokumenten zum FPGA-Board?",
+    "erwarten": ["fpga", "board"]
+  },
+  {
+    "frage": "Wie installiere ich die Vivado Board Files?",
+    "erwarten": ["vivado", "board"]
+  },
+  {
+    "frage": "Was kostet eine Frühstückspauschale auf Dienstreisen?",
+    "erwarten": ["frühstück", "euro"]
+  },
+  {
+    "frage": "Wer darf den Firmenwagen buchen?",
+    "erwarten": ["firmenwagen", "buchen"]
+  },
+  {
+    "frage": "Wie hoch ist die Miete für einen Schreibtisch im Homeoffice in Berlin?",
+    "erwarten": ["miete"]
+  }
+]

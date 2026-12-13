@@ -131,9 +131,33 @@ def _open_store(model: str):
     return QdrantVectorStore(client=client, collection_name=name, embedding=embeddings)
 
 
+def _bei_geaenderter_chunk_groesse_neu_einlesen(store: Any) -> None:
+    """Liest alle Dokumente dieser Collection neu ein, wenn sich CHUNK_SIZE geändert hat (einmalig).
+
+    Die gespeicherte Größe liegt je Collection in den App-Einstellungen: Wechselt jemand das
+    Embedding-Modell und später zurück, wird auch die alte Collection neu zerteilt. Fehlende Dateien
+    räumen ihre alten Chunks auf. Eine leere Collection wird nur vermerkt, ohne etwas einzulesen.
+    """
+    schluessel = f"chunk_size:{store.collection_name}"
+    if app_settings.get(schluessel) == config.CHUNK_SIZE:
+        return
+    for source in list_sources(store):
+        pfad = config.DOCUMENTS_DIR / source
+        if pfad.is_file():
+            try:
+                logger.info("Lese '%s' mit Chunk-Größe %s neu ein", source, config.CHUNK_SIZE)
+                ingest_file(pfad, source, vector_store=store)
+            except KnowledgeBaseError:
+                logger.warning("'%s' ließ sich nicht neu einlesen", source, exc_info=True)
+        else:
+            delete_source(source, vector_store=store)
+    app_settings.put(schluessel, config.CHUNK_SIZE)
+
+
 def _add_missing_documents(store: Any) -> int:
     """Liest Dokumente aus DOCUMENTS_DIR ein, die in der Collection fehlen: alle bei einem neuen Embedding-Modell,
     sonst die seit dem letzten Wechsel hochgeladenen. Gibt die Anzahl zurück."""
+    _bei_geaenderter_chunk_groesse_neu_einlesen(store)
     known = list_sources(store)
     added = 0
     for path in sorted(config.DOCUMENTS_DIR.rglob("*")) if config.DOCUMENTS_DIR.exists() else []:
@@ -220,7 +244,7 @@ def ingest_file(path: Path, source: Optional[str] = None, vector_store: Any = No
     if not documents:
         raise KnowledgeBaseError(f"'{source}' enthält keinen lesbaren Text.")
 
-    chunks = RecursiveCharacterTextSplitter(chunk_size=800, chunk_overlap=120).split_documents(documents)
+    chunks = RecursiveCharacterTextSplitter(chunk_size=config.CHUNK_SIZE, chunk_overlap=config.CHUNK_OVERLAP).split_documents(documents)
     with _store_lock:
         delete_source(source, vector_store=store)
         store.add_documents(chunks)
@@ -333,12 +357,20 @@ def _bm25_index(store: Any) -> tuple[BM25, dict[str, Document]]:
         return _bm25_indexes[store]
 
 
+def _dichte_treffer(store: Any, query: str, k: int) -> list[Document]:
+    """Embedding-Treffer mit Ähnlichkeitswerten. Unter RETRIEVAL_MIN_SCORE gilt ein Treffer als
+    unpassend und kommt nicht in den Prompt (0 = Schwelle aus, alle durchlassen)."""
+    ergebnis = store.similarity_search_with_score(query, k=k)
+    minimum = config.RETRIEVAL_MIN_SCORE
+    return [doc for doc, score in ergebnis if minimum <= 0 or score >= minimum]
+
+
 def search(query: str, k: int = 4, vector_store: Any = None) -> list[Document]:
     """Hybride Suche: Embeddings (Bedeutung) und BM25 (exakte Begriffe), zusammengeführt per Reciprocal Rank Fusion.
     Mit RETRIEVAL_MODE=dense nur Embeddings, z. B. zum Vergleich."""
     store = vector_store or get_vector_store()
     with _store_lock:
-        dense = store.similarity_search(query, k=SEARCH_CANDIDATES if config.RETRIEVAL_MODE == "hybrid" else k)
+        dense = _dichte_treffer(store, query, SEARCH_CANDIDATES if config.RETRIEVAL_MODE == "hybrid" else k)
     if config.RETRIEVAL_MODE != "hybrid":
         return dense[:k]
 

@@ -14,10 +14,23 @@ AGENT_MODEL = os.getenv("AGENT_MODEL", "qwen3:1.7b")
 # Bild-Agent: schreibt aus dem Bildwunsch den englischen FLUX-Prompt.
 IMAGE_PROMPT_MODEL = os.getenv("IMAGE_PROMPT_MODEL", AGENT_MODEL)
 EMBEDDING_MODEL = os.getenv("EMBEDDING_MODEL", "nomic-embed-text")
+# Kontextfenster der Sprachmodelle in Token. Ohne diese Angabe kürzt Ollama stillschweigend —
+# bei Systemprompt, Verlauf und Dokumenttreffern geht dann Prompt-Mitte verloren.
+NUM_CTX = int(os.getenv("NUM_CTX", "8192"))
 # Suche in der Wissensbasis: "hybrid" (Embeddings + BM25) oder "dense" (nur Embeddings)
 RETRIEVAL_MODE = os.getenv("RETRIEVAL_MODE", "hybrid")
-# "true"/"false" schaltet das Denken (Thinking) des Agent-Modells ein/aus, leer = Modell-Standard.
+# Embedding-Treffer unter dieser Ähnlichkeit gelten als unpassend und kommen nicht in den Prompt
+# (BM25-Treffer bleiben, sie passen immer zum Suchwort). 0 = alles durchlassen. Der Wert ist für
+# granite-embedding:278m gemessen (passende Fragen ≈ 0,75–0,81, unpassende ≈ 0,61–0,69) — nach
+# einem Wechsel des Embedding-Modells neu prüfen.
+RETRIEVAL_MIN_SCORE = float(os.getenv("RETRIEVAL_MIN_SCORE", "0.72"))
+# "true"/"false" erzwingt das Denken (Thinking) der Sprachmodelle an/aus, leer = automatisch:
+# dann denkt jedes Modell, das Ollama die Fähigkeit "thinking" meldet.
 AGENT_REASONING = {"true": True, "false": False}.get(os.getenv("AGENT_REASONING", "").lower())
+# Größe der Textabschnitte, in die Dokumente für die Suche zerlegt werden, in Zeichen.
+# Änderungen wirken nach dem Neustart: Die Wissensbasis liest dann alle Dokumente neu ein.
+CHUNK_SIZE = int(os.getenv("CHUNK_SIZE", "1200"))
+CHUNK_OVERLAP = int(os.getenv("CHUNK_OVERLAP", "200"))
 
 # Alles, worauf der Agent Zugriff hat, liegt in diesem Verzeichnis.
 WORKSPACE_DIR = Path(os.getenv("WORKSPACE_DIR", ROOT / "workspace")).resolve()

@@ -328,3 +328,84 @@ def test_quellen_auch_ohne_genannten_dateinamen(workspace, vector_store, monkeyp
     writer2 = ScriptedModel(responses=[AIMessage(content="Das steht in keinem Dokument, frag die Buchhaltung.")])
     result = chat_agent.chat("Was wird erstattet?", agent=_antwort_agent(["Entwurf."]), chat_model=writer2)
     assert "Quellen:" not in result["text"] and "Wissen des Modells" in result["text"]
+
+
+def test_dichte_treffer_unter_der_schwelle_kommen_nicht_in_den_prompt(monkeypatch):
+    """Embedding-Treffer unter RETRIEVAL_MIN_SCORE sind unpassend und fliegen raus."""
+    from langchain_core.documents import Document
+
+    from rag_chatpipline import knowledge_base as kb
+
+    class FakeStore:
+        def similarity_search_with_score(self, query, k):
+            return [(Document(page_content="passend"), 0.9), (Document(page_content="rauschen"), 0.5)][:k]
+
+    store = FakeStore()
+    monkeypatch.setattr(config, "RETRIEVAL_MIN_SCORE", 0.72)
+    treffer = kb._dichte_treffer(store, "frage", k=5)
+    assert [d.page_content for d in treffer] == ["passend"]
+    monkeypatch.setattr(config, "RETRIEVAL_MIN_SCORE", 0.0)  # Schwelle aus: alles durchlassen
+    assert len(kb._dichte_treffer(store, "frage", k=5)) == 2
+
+
+def test_neue_chunk_groesse_liesst_dokumente_neu_ein(workspace, vector_store):
+    """Andere CHUNK_SIZE: Dokumente werden einmal neu zerteilt, fehlende Dateien aufgeräumt."""
+    from rag_chatpipline import app_settings
+    from rag_chatpipline import knowledge_base as kb
+
+    kb._vector_store = vector_store
+    doc = config.DOCUMENTS_DIR / "notiz.txt"
+    doc.write_text("Kaffeemaschine 8 Uhr.", encoding="utf-8")
+    kb.ingest_file(doc)
+    schluessel = f"chunk_size:{vector_store.collection_name}"
+    app_settings.put(schluessel, 800)  # alter Zustand: andere Chunk-Größe
+
+    kb._bei_geaenderter_chunk_groesse_neu_einlesen(vector_store)
+    assert app_settings.get(schluessel) == config.CHUNK_SIZE
+    assert set(kb.list_sources(vector_store)) == {"notiz.txt"}  # noch da, neu zerteilt
+
+    (config.DOCUMENTS_DIR / "notiz.txt").unlink()
+    app_settings.put(schluessel, 800)  # wieder andere Größe: diesmal räumt der Lauf die Leiche auf
+    kb._bei_geaenderter_chunk_groesse_neu_einlesen(vector_store)
+    assert kb.list_sources(vector_store) == {}
+
+
+def test_modell_fallback_und_denken(monkeypatch):
+    """Ist das gewählte Modell nicht installiert, nimmt der Chat das beste Installierte mit der Fähigkeit;
+    das Denken schaltet sich je nach Fähigkeit des Modells ein oder aus."""
+    from rag_chatpipline import ollama_models
+
+    local = {"granite4.1:3b": ["completion", "tools"], "qwen3.5:2b": ["completion", "tools", "thinking"]}
+    monkeypatch.setattr(ollama_models, "local_models", lambda: local)
+    monkeypatch.setattr(chat_agent.knowledge_base, "require_ollama_model", lambda name: None)
+    monkeypatch.setattr(config, "AGENT_REASONING", None)
+
+    import langchain_ollama
+
+    bausteine = {}
+
+    class Aufzeichner(langchain_ollama.ChatOllama):
+        def __init__(self, **kwargs):
+            super().__init__(**kwargs)
+            bausteine.update(kwargs)
+
+    monkeypatch.setattr(langchain_ollama, "ChatOllama", Aufzeichner)
+    chat_agent.build_agent(model_name="gibt-es-nicht")
+    assert bausteine["model"] == "granite4.1:3b"  # alphabetisch erstes installiertes Modell mit Tools
+    assert bausteine["temperature"] == 0.1 and bausteine["num_ctx"] == config.NUM_CTX
+    assert bausteine["reasoning"] is False  # granite meldet keine thinking-Fähigkeit
+
+    writer = chat_agent.build_chat_model("qwen3.5:2b", "granite4.1:3b")
+    assert writer.temperature == 0.3 and writer.reasoning is True  # qwen kann denken, Writer bleibt wärmer
+
+    monkeypatch.setattr(ollama_models, "local_models", lambda: {})  # Ollama weg: Namen unverändert
+    assert chat_agent._verfuegbares_modell("gibt-es-nicht", "tools") == "gibt-es-nicht"
+    monkeypatch.setattr(config, "AGENT_REASONING", True)  # erzwingt das Denken für jedes Modell
+    assert chat_agent._denkt_das_modell("granite4.1:3b") is True
+
+
+def test_writer_prompt_hat_ein_beispiel_zum_zitieren():
+    """Kleine Modelle brauchen ein Beispiel: Quelle nennen, kurz antworten."""
+    assert "Beispiel" in chat_agent.CHAT_PROMPT
+    assert "Quelle: reisekosten.md, Seite 3" in chat_agent.CHAT_PROMPT
+    assert "Rückfragen" in chat_agent.CHAT_PROMPT  # Verlauf bleibt eine Kernanweisung
