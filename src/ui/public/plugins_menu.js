@@ -1,5 +1,6 @@
-// Plugin-Menü der Chat-Oberfläche: Puzzle-Symbol neben dem Zahnrad, kleines Menü mit den verfügbaren
-// Plugins und ein Formular, das die Chatfläche überlagert (die Seitenleisten bleiben sichtbar).
+// Plugin-Menü der Chat-Oberfläche: Puzzle-Symbol neben dem Zahnrad, kleines Menü (öffnet nach oben) mit
+// den verfügbaren Plugins und ein Formular, das die Chatfläche vollständig verdeckt — die Seitenleisten
+// bleiben sichtbar. Erst "OK" (senden) oder "Abbrechen" gibt den Chat wieder frei.
 //
 // Woher die Liste kommt: GET /plugins (api_server.py) liefert die Plugins, die dieser Nutzer nutzen
 // darf — abgeschaltete und gruppenbeschränkte (Plugin.groups) fehlen. Das Formular zeigt die Argumente
@@ -40,7 +41,7 @@
       "white-space:normal;margin-top:0.125rem}",
       "#" + MENU_ID + " .plugins-menu-empty{padding:0.5rem 0.75rem;color:var(--muted-foreground,#666)}",
       "#" + OVERLAY_ID + "{position:fixed;top:0;bottom:0;z-index:70;display:flex;align-items:center;",
-      "justify-content:center;background:rgba(0,0,0,0.45);padding:1rem}",
+      "justify-content:center;background:var(--background,#fff);padding:1rem}",
       "#" + OVERLAY_ID + " .plugins-dialog{background:var(--background,#fff);color:var(--foreground,#111);",
       "border:1px solid var(--border,#e2e2e2);border-radius:0.75rem;box-shadow:0 16px 48px rgba(0,0,0,0.3);",
       "width:100%;max-width:28rem;max-height:100%;overflow-y:auto;padding:1.25rem}",
@@ -106,7 +107,9 @@
     menu.setAttribute("role", "menu");
     const rect = button.getBoundingClientRect();
     menu.style.left = Math.max(8, Math.min(rect.left, window.innerWidth - 360)) + "px";
-    menu.style.top = Math.min(rect.bottom + 6, window.innerHeight - 80) + "px";
+    // Der Knopf sitzt unten am Eingabefeld: Das Menü öffnet nach oben, nicht aus dem Bildschirm heraus.
+    menu.style.bottom = (window.innerHeight - rect.top + 6) + "px";
+    menu.style.maxHeight = Math.max(180, rect.top - 16) + "px";
     const heading = document.createElement("div");
     heading.className = "plugins-menu-heading";
     heading.textContent = "Automatisierungen";
@@ -255,7 +258,7 @@
     const send = document.createElement("button");
     send.type = "submit";
     send.className = "plugins-send";
-    send.textContent = "An den Chat senden";
+    send.textContent = "OK";
     buttons.appendChild(cancel);
     buttons.appendChild(send);
     form.appendChild(buttons);
@@ -266,9 +269,7 @@
     });
     dialog.appendChild(form);
     overlay.appendChild(dialog);
-    overlay.addEventListener("click", function (event) {
-      if (event.target === overlay) closeOverlay();
-    });
+    // Kein Schließen am Rand: Der Chat dahinter bleibt verdeckt, bis OK oder Abbrechen gewählt ist.
     document.body.appendChild(overlay);
     const first = form.querySelector("input,textarea");
     if (first) first.focus();
@@ -314,7 +315,7 @@
 
   document.addEventListener("keydown", function (event) {
     if (event.key !== "Escape") return;
-    if (document.getElementById(OVERLAY_ID)) closeOverlay();
+    if (document.getElementById(OVERLAY_ID)) closeOverlay(); // Esc im Formular = Abbrechen
     else closeMenu();
   });
   document.addEventListener("pointerdown", function (event) {
