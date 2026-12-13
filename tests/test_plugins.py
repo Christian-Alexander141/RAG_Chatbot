@@ -370,6 +370,7 @@ def test_api_lists_plugins_for_the_menu(workspace):
     args = {a["name"]: a for a in infos["begruessen"]["arguments"]}
     assert args["name"]["required"] and args["name"]["type"] == "string"
     assert args["name"]["description"] == "Name der Person."
+    assert args["name"]["title"] == "Name"  # lesbarer Titel für das Formular der Oberfläche
     assert args["laut"]["type"] == "boolean" and args["laut"]["default"] is False
     assert not args["laut"]["required"]
 

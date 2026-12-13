@@ -28,39 +28,44 @@
     if (document.getElementById("plugins-menu-styles")) return;
     const style = document.createElement("style");
     style.id = "plugins-menu-styles";
+    // Chainlit definiert die Themenfarben als HLS-Rohwerte (z. B. --background: 0 0% 100%), gelesen
+    // werden sie als hsl(var(--…)). Ohne das wären die Angaben ungültig und alles durchsichtig.
     style.textContent = [
       "#" + MENU_ID + "{position:fixed;z-index:60;min-width:15rem;max-width:22rem;max-height:60vh;overflow-y:auto;",
-      "background:var(--background,#fff);color:var(--foreground,#111);border:1px solid var(--border,#e2e2e2);",
+      "background:hsl(var(--background,0 0% 100%));color:hsl(var(--foreground,220 13% 18%));",
+      "border:1px solid hsl(var(--border,220 13% 91%));",
       "border-radius:0.5rem;box-shadow:0 8px 24px rgba(0,0,0,0.18);padding:0.25rem;font-size:0.875rem}",
-      "#" + MENU_ID + " .plugins-menu-heading{padding:0.5rem 0.75rem 0.25rem;font-weight:600;color:var(--muted-foreground,#666)}",
+      "#" + MENU_ID + " .plugins-menu-heading{padding:0.5rem 0.75rem 0.25rem;font-weight:600;",
+      "color:hsl(var(--muted-foreground,220 9% 46%))}",
       "#" + MENU_ID + " .plugins-menu-item{display:block;width:100%;text-align:left;padding:0.5rem 0.75rem;",
       "border-radius:0.375rem;cursor:pointer;background:transparent;color:inherit}",
-      "#" + MENU_ID + " .plugins-menu-item:hover{background:var(--accent,#f1f1f1)}",
+      "#" + MENU_ID + " .plugins-menu-item:hover{background:hsl(var(--accent,210 40% 96%))}",
       "#" + MENU_ID + " .plugins-menu-item b{display:block}",
-      "#" + MENU_ID + " .plugins-menu-item span{display:block;color:var(--muted-foreground,#666);font-size:0.75rem;",
-      "white-space:normal;margin-top:0.125rem}",
-      "#" + MENU_ID + " .plugins-menu-empty{padding:0.5rem 0.75rem;color:var(--muted-foreground,#666)}",
+      "#" + MENU_ID + " .plugins-menu-item span{display:block;color:hsl(var(--muted-foreground,220 9% 46%));",
+      "font-size:0.75rem;white-space:nowrap;overflow:hidden;text-overflow:ellipsis;margin-top:0.125rem}",
+      "#" + MENU_ID + " .plugins-menu-empty{padding:0.5rem 0.75rem;color:hsl(var(--muted-foreground,220 9% 46%))}",
       "#" + OVERLAY_ID + "{position:fixed;top:0;bottom:0;z-index:70;display:flex;align-items:center;",
-      "justify-content:center;background:var(--background,#fff);padding:1rem}",
-      "#" + OVERLAY_ID + " .plugins-dialog{background:var(--background,#fff);color:var(--foreground,#111);",
-      "border:1px solid var(--border,#e2e2e2);border-radius:0.75rem;box-shadow:0 16px 48px rgba(0,0,0,0.3);",
+      "justify-content:center;background:hsl(var(--background,0 0% 100%));padding:1rem}",
+      "#" + OVERLAY_ID + " .plugins-dialog{background:hsl(var(--card,0 0% 100%));color:hsl(var(--foreground,220 13% 18%));",
+      "border:1px solid hsl(var(--border,220 13% 91%));border-radius:0.75rem;box-shadow:0 16px 48px rgba(0,0,0,0.3);",
       "width:100%;max-width:28rem;max-height:100%;overflow-y:auto;padding:1.25rem}",
       "#" + OVERLAY_ID + " h2{margin:0;font-size:1.125rem;font-weight:600}",
-      "#" + OVERLAY_ID + " .plugins-dialog-desc{margin:0.25rem 0 1rem;color:var(--muted-foreground,#666);font-size:0.8rem}",
+      "#" + OVERLAY_ID + " .plugins-dialog-desc{margin:0.25rem 0 1rem;color:hsl(var(--muted-foreground,220 9% 46%));font-size:0.8rem}",
       "#" + OVERLAY_ID + " label{display:block;margin:0.75rem 0 0.25rem;font-size:0.8rem;font-weight:500}",
-      "#" + OVERLAY_ID + " label .plugins-req{color:var(--destructive,#c0392b)}",
-      "#" + OVERLAY_ID + " .plugins-help{color:var(--muted-foreground,#666);font-size:0.7rem;margin-top:0.15rem}",
+      "#" + OVERLAY_ID + " label .plugins-req{color:hsl(var(--destructive,0 63% 31%))}",
+      "#" + OVERLAY_ID + " .plugins-help{color:hsl(var(--muted-foreground,220 9% 46%));font-size:0.7rem;margin-top:0.15rem}",
       "#" + OVERLAY_ID + " input[type=text],#" + OVERLAY_ID + " input[type=number],#" + OVERLAY_ID + " textarea{",
-      "width:100%;box-sizing:border-box;padding:0.5rem 0.75rem;border:1px solid var(--border,#e2e2e2);",
-      "border-radius:0.5rem;background:var(--card,#fafafa);color:inherit;font:inherit}",
+      "width:100%;box-sizing:border-box;padding:0.5rem 0.75rem;border:1px solid hsl(var(--border,220 13% 91%));",
+      "border-radius:0.5rem;background:hsl(var(--muted,210 40% 96%));color:inherit;font:inherit}",
       "#" + OVERLAY_ID + " textarea{min-height:4.5rem;resize:vertical}",
       "#" + OVERLAY_ID + " .plugins-check{display:flex;align-items:center;gap:0.5rem;margin:0.75rem 0 0}",
       "#" + OVERLAY_ID + " .plugins-check label{margin:0}",
-      "#" + OVERLAY_ID + " .plugins-buttons{display:flex;justify-content:flex-end;gap:0.5rem;margin-top:1.25rem}",
+      "#" + OVERLAY_ID + " .plugins-buttons{display:flex;align-items:center;gap:0.5rem;margin-top:1.25rem}",
+      "#" + OVERLAY_ID + " .plugins-hint{margin-right:auto;color:hsl(var(--muted-foreground,220 9% 46%));font-size:0.7rem}",
       "#" + OVERLAY_ID + " button.plugins-cancel{padding:0.5rem 0.9rem;border-radius:0.5rem;cursor:pointer;",
-      "border:1px solid var(--border,#e2e2e2);background:var(--muted,#f1f1f1);color:inherit;font:inherit}",
+      "border:1px solid hsl(var(--border,220 13% 91%));background:hsl(var(--muted,210 40% 96%));color:inherit;font:inherit}",
       "#" + OVERLAY_ID + " button.plugins-send{padding:0.5rem 0.9rem;border-radius:0.5rem;cursor:pointer;",
-      "border:none;background:var(--primary,#0ea5e9);color:var(--primary-foreground,#fff);font:inherit}",
+      "border:none;background:hsl(var(--primary,340 92% 52%));color:hsl(var(--primary-foreground,0 0% 100%));font:inherit}",
     ].join("");
     document.head.appendChild(style);
   }
@@ -156,14 +161,17 @@
       });
       menu.appendChild(item);
     });
+    const firstItem = menu.querySelector(".plugins-menu-item");
+    if (firstItem) firstItem.focus(); // Menü ist auch mit der Tastatur bedienbar
   }
 
   function argumentField(arg) {
     const wrapper = document.createElement("div");
+    const title = arg.title || arg.name; // lesbarer Name aus der Signatur, z. B. "Empfaenger"
     const label = document.createElement("label");
     label.setAttribute("for", "plugins-arg-" + arg.name);
     const name = document.createElement("span");
-    name.textContent = arg.name;
+    name.textContent = title;
     label.appendChild(name);
     if (arg.required) {
       const required = document.createElement("span");
@@ -181,7 +189,7 @@
       input.id = "plugins-arg-" + arg.name;
       const checkLabel = document.createElement("label");
       checkLabel.setAttribute("for", input.id);
-      checkLabel.textContent = arg.name + (arg.required ? " *" : "");
+      checkLabel.textContent = title + (arg.required ? " *" : "");
       check.appendChild(input);
       check.appendChild(checkLabel);
       wrapper.appendChild(check);
@@ -250,6 +258,9 @@
     });
     const buttons = document.createElement("div");
     buttons.className = "plugins-buttons";
+    const hint = document.createElement("span");
+    hint.className = "plugins-hint";
+    hint.textContent = "Strg + Enter sendet";
     const cancel = document.createElement("button");
     cancel.type = "button";
     cancel.className = "plugins-cancel";
@@ -259,6 +270,7 @@
     send.type = "submit";
     send.className = "plugins-send";
     send.textContent = "OK";
+    buttons.appendChild(hint);
     buttons.appendChild(cancel);
     buttons.appendChild(send);
     form.appendChild(buttons);
@@ -267,12 +279,36 @@
       sendToChat(messageText(plugin, form));
       closeOverlay();
     });
+    // Enter macht in Textfeldern einen Zeilenumbruch: Strg/Cmd + Enter sendet das Formular.
+    form.addEventListener("keydown", function (event) {
+      if (event.key !== "Enter" || !(event.ctrlKey || event.metaKey)) return;
+      event.preventDefault();
+      if (form.reportValidity()) {
+        sendToChat(messageText(plugin, form));
+        closeOverlay();
+      }
+    });
     dialog.appendChild(form);
     overlay.appendChild(dialog);
+    // Tab bleibt im Formular: Dahinter liegt der verdeckte Chat, dorthin gehört kein Tastaturfokus.
+    overlay.addEventListener("keydown", function (event) {
+      if (event.key !== "Tab") return;
+      const fields = dialog.querySelectorAll("button, input, textarea, select");
+      if (!fields.length) return;
+      const first = fields[0];
+      const last = fields[fields.length - 1];
+      if (event.shiftKey && document.activeElement === first) {
+        event.preventDefault();
+        last.focus();
+      } else if (!event.shiftKey && document.activeElement === last) {
+        event.preventDefault();
+        first.focus();
+      }
+    });
     // Kein Schließen am Rand: Der Chat dahinter bleibt verdeckt, bis OK oder Abbrechen gewählt ist.
     document.body.appendChild(overlay);
-    const first = form.querySelector("input,textarea");
-    if (first) first.focus();
+    const field = form.querySelector("input:not([type=checkbox]),textarea");
+    if (field) field.focus();
   }
 
   function messageText(plugin, form) {
@@ -294,6 +330,8 @@
   function closeOverlay() {
     const overlay = document.getElementById(OVERLAY_ID);
     if (overlay) overlay.remove();
+    const button = document.getElementById(BUTTON_ID); // Fokus zurück zum Plugin-Knopf
+    if (button) button.focus();
   }
 
   function sendToChat(text) {
@@ -322,6 +360,7 @@
     const menu = document.getElementById(MENU_ID);
     if (menu && !menu.contains(event.target) && event.target.id !== BUTTON_ID) closeMenu();
   });
+  window.addEventListener("resize", closeMenu); // Menü nicht vom Knopf entkoppeln lassen
 
   // Der Knopf muss nach jedem Neuaufbau der Oberfläche wieder daneben stehen (neuer Chat, Anmeldung).
   new MutationObserver(addButton).observe(document.body, { childList: true, subtree: true });

@@ -188,6 +188,7 @@ class PluginArgument(BaseModel):
     """Ein Argument eines Plugins (aus der run()-Signatur), für das Formular in der Oberfläche."""
 
     name: str
+    title: str = ""  # lesbarer Name (pydantic-titel aus der Signatur), sonst = name
     description: str = ""
     type: str = "string"  # "string", "number", "integer" oder "boolean"
     default: Optional[Any] = None
@@ -272,6 +273,7 @@ def list_plugins(request: Request) -> list[PluginInfo]:
         arguments = [
             PluginArgument(
                 name=name,
+                title=str((prop or {}).get("title") or name),
                 description=str((prop or {}).get("description") or ""),
                 type=str((prop or {}).get("type") or "string"),
                 default=(prop or {}).get("default"),
