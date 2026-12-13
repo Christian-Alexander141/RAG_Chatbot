@@ -25,7 +25,7 @@ from chainlit.input_widget import Select
 from chainlit.types import InputAudioChunk, ThreadDict
 
 import user_settings
-from Agents import neural_networks, speech
+from Agents import neural_networks, plugins, speech
 from Agents.chat_agent import chat_stream, seed_history
 from Agents.models import ModelChoice, image_models, language_models, video_models
 from history_db import create_data_layer
@@ -212,6 +212,10 @@ async def start() -> None:
     if networks:
         text += ("\n- **Eigene neuronale Netze:** " + ", ".join(networks.values())
                  + ". Bilder oder Dateien dafür hängst du einfach an die Nachricht an.")
+    automations = await cl.make_async(plugins.labels)()
+    if automations:
+        text += ("\n- **Automatisierungen (Plugins):** " + ", ".join(automations.values())
+                 + ". Einfach im Chat darum bitten, z. B. „Leg einen Lead für die Firma Müller an“.")
     await cl.Message(text, actions=[cl.Action(name="open_documents", payload={}, label="Wissensquellen öffnen")]).send()
 
 
@@ -378,7 +382,8 @@ async def _answer(text: str) -> None:
                 current = cl.Step(name="Dokumentsuche", type="run")
                 await current.send()
             elif kind == "tool_start":
-                label = TOOL_LABELS.get(event["name"]) or neural_networks.labels().get(event["name"], event["name"])
+                label = (TOOL_LABELS.get(event["name"]) or neural_networks.labels().get(event["name"])
+                         or plugins.labels().get(event["name"], event["name"]))
                 step = cl.Step(name=label, type="tool", parent_id=current.id)
                 step.input = str(event["args"])
                 steps[event["id"]] = step
