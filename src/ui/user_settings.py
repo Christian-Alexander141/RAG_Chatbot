@@ -11,6 +11,8 @@ from rag_chatpipline import config
 SETTINGS_FILE = config.MEMORY_DIR / "user_settings.json"
 FIELDS = [f.name for f in fields(ModelChoice)]
 CLOUD_KEY = "cloud_models"  # Schalter aus dem Einstellungsdialog: Cloud-Modelle erlauben (je Nutzer)
+AUTO_KEY = "auto_models"  # Schalter aus dem Einstellungsdialog: automatische Modellwahl (Router), je Nutzer
+RAG_KEY = "rag"  # Firmenwissen (Dokumentsuche) im Chat an/aus, je Nutzer
 _lock = threading.Lock()
 
 
@@ -48,6 +50,32 @@ def set_cloud(user: str, erlaubt: bool) -> None:
     with _lock:
         data = _read_all()
         data[user] = {**data.get(user, {}), CLOUD_KEY: bool(erlaubt)}
+        _write_all(data)
+
+
+def auto_models(user: str) -> bool:
+    """Automatische Modellwahl (Router) für diesen Nutzer? Standard: ROUTER_DEFAULT — wird beim
+    Aufruf gelesen, damit Tests den Standard per monkeypatch ändern können."""
+    wert = _read_all().get(user, {}).get(AUTO_KEY)
+    return wert if isinstance(wert, bool) else bool(config.ROUTER_DEFAULT)
+
+
+def set_auto_models(user: str, an: bool) -> None:
+    with _lock:
+        data = _read_all()
+        data[user] = {**data.get(user, {}), AUTO_KEY: bool(an)}
+        _write_all(data)
+
+
+def rag(user: str) -> bool:
+    """Firmenwissen (Dokumentsuche in den hochgeladenen Dokumenten) für diesen Nutzer an? Standard: an."""
+    return _read_all().get(user, {}).get(RAG_KEY) is not False
+
+
+def set_rag(user: str, an: bool) -> None:
+    with _lock:
+        data = _read_all()
+        data[user] = {**data.get(user, {}), RAG_KEY: bool(an)}
         _write_all(data)
 
 

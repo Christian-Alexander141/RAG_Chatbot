@@ -170,6 +170,8 @@ app.add_middleware(CORSMiddleware, allow_origins=config.CORS_ORIGINS, allow_meth
 class ChatRequest(BaseModel):
     message: str
     chatId: Optional[str] = None
+    autoModels: bool = True  # automatische Modellwahl (Router); über die API nie Cloud-Modelle (cloud=False)
+    rag: bool = True  # Firmenwissen (Dokumentsuche) an; false = Antwort aus dem allgemeinen Wissen des Modells
 
 
 class ChatResponse(BaseModel):
@@ -177,6 +179,8 @@ class ChatResponse(BaseModel):
     chatId: str
     images: list[str] = []  # URLs der in dieser Antwort erzeugten Bilder
     videos: list[str] = []  # URLs der in dieser Antwort erzeugten Videos
+    model: str = ""  # Modell, das die Schlussantwort geschrieben hat
+    stufe: str = ""  # Router-Stufe der Frage, "" ohne automatische Modellwahl
 
 
 class TranscriptionResponse(BaseModel):
@@ -243,7 +247,9 @@ def chat_endpoint(payload: ChatRequest, request: Request) -> ChatResponse:
     from Agents.chat_agent import chat
 
     try:
-        result = chat(payload.message, payload.chatId, groups=_user_groups(request))
+        # cloud=False: Über die API gibt es keine Nutzereinwilligung, darum gehen nie Cloud-Modelle.
+        result = chat(payload.message, payload.chatId, groups=_user_groups(request),
+                      auto_models=payload.autoModels, cloud=False, rag=payload.rag)
     except Exception as exc:
         raise HTTPException(status_code=502, detail=f"Der Agent ist fehlgeschlagen: {exc}") from exc
     return ChatResponse(
@@ -251,6 +257,8 @@ def chat_endpoint(payload: ChatRequest, request: Request) -> ChatResponse:
         chatId=result["chat_id"],
         images=[f"/images/{name}" for name in result["images"]],
         videos=[f"/videos/{name}" for name in result.get("videos", [])],
+        model=result.get("model", ""),
+        stufe=result.get("stufe", ""),
     )
 
 

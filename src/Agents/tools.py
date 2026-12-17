@@ -5,6 +5,7 @@ Eigene neuronale Netze kommen als weitere Tools aus neural_networks dazu (siehe 
 from __future__ import annotations
 
 import logging
+import threading
 from pathlib import Path
 from typing import Any, Optional
 
@@ -18,6 +19,28 @@ from . import image_agent, video_agent
 logger = logging.getLogger(__name__)
 
 MAX_READ_CHARS = 20_000
+MAX_NEUE_DATEIEN = 3  # write_file legt pro Anfrage höchstens so viele neue Dateien an
+
+# Bei ausgeschaltetem Firmenwissen (Kontext rag=False) ist der Dokumentenordner für die Datei-Tools gesperrt.
+FIRMENWISSEN_GESPERRT = ("Firmenwissen ist ausgeschaltet: Auf die Firmendokumente unter Dateien/ greife ich "
+                         "nicht zu. Zum Nutzen im Eingabefeld „Firmenwissen an“ wählen.")
+FIRMENWISSEN_DATEI_LIMIT = "Pro Anfrage lege ich höchstens 3 Dateien an. Frag bitte nach, wenn du mehr brauchst."
+
+
+def _firmenwissen_aus(runtime: ToolRuntime[Any] | None) -> bool:
+    """True, wenn der Zug das Firmenwissen ausgeschaltet hat (Kontext rag=False). Ohne Kontext: False."""
+    return getattr(getattr(runtime, "context", None), "rag", True) is False
+
+
+def _gesperrt(pfad: Path) -> bool:
+    """True, wenn der aufgelöste Pfad der Dokumentenordner ist oder darin liegt."""
+    documents = config.DOCUMENTS_DIR.resolve()
+    return pfad == documents or documents in pfad.parents
+
+
+# LangGraph führt parallele Tool-Aufrufe einer Antwort in Threads aus: Die Dateigrenze von write_file
+# wird unter dieser Sperre geprüft und reserviert, sonst kommen mehrere Aufrufe gleichzeitig durch.
+_schreib_lock = threading.Lock()
 
 
 # === Wissensbasis ===
@@ -62,7 +85,7 @@ def _relative(path: Path) -> str:
 
 
 @tool
-def list_files(path: str = ".") -> str:
+def list_files(runtime: ToolRuntime[Any], path: str = ".") -> str:
     """Listet Dateien und Ordner eines Verzeichnisses im Workspace auf.
 
     Args:
@@ -72,14 +95,19 @@ def list_files(path: str = ".") -> str:
         directory = _resolve(path)
         if not directory.is_dir():
             return f"'{path}' ist kein Verzeichnis."
+        if _firmenwissen_aus(runtime) and _gesperrt(directory):
+            return FIRMENWISSEN_GESPERRT
         entries = sorted(directory.iterdir(), key=lambda p: (p.is_file(), p.name.lower()))
+        if _firmenwissen_aus(runtime):
+            # Firmendokumente bleiben bei ausgeschaltetem Firmenwissen unsichtbar.
+            entries = [p for p in entries if not _gesperrt(p.resolve())]
         return "\n".join(f"{p.name}/" if p.is_dir() else p.name for p in entries) or "(leer)"
     except (PermissionError, OSError) as exc:
         return str(exc)
 
 
 @tool
-def read_file(path: str) -> str:
+def read_file(path: str, runtime: ToolRuntime[Any]) -> str:
     """Liest eine Textdatei aus dem Workspace.
 
     Args:
@@ -87,6 +115,8 @@ def read_file(path: str) -> str:
     """
     try:
         file = _resolve(path)
+        if _firmenwissen_aus(runtime) and _gesperrt(file):
+            return FIRMENWISSEN_GESPERRT
         if not file.is_file():
             return f"'{path}' existiert nicht."
         text = file.read_text(encoding="utf-8", errors="replace")
@@ -98,9 +128,10 @@ def read_file(path: str) -> str:
 
 
 @tool
-def write_file(path: str, content: str, overwrite: bool = False) -> str:
+def write_file(path: str, content: str, runtime: ToolRuntime[Any], overwrite: bool = False) -> str:
     """Schreibt Text in eine Datei im Workspace. Fehlende Ordner werden angelegt.
     Bestehende Dateien werden nur mit overwrite=True überschrieben, Dokumente der Wissensbasis (Dateien/) nie.
+    Pro Anfrage werden höchstens MAX_NEUE_DATEIEN neue Dateien angelegt.
 
     Args:
         path: Dateipfad relativ zum Workspace.
@@ -109,6 +140,8 @@ def write_file(path: str, content: str, overwrite: bool = False) -> str:
     """
     try:
         file = _resolve(path)
+        if _firmenwissen_aus(runtime) and _gesperrt(file):
+            return FIRMENWISSEN_GESPERRT
         documents = config.DOCUMENTS_DIR.resolve()
         if file.exists() and (file == documents or documents in file.parents):
             # Sonst ließe sich ein Dokument über den Agenten ersetzen, ohne Admin-Rechte und ohne neuen Index.
@@ -116,8 +149,22 @@ def write_file(path: str, content: str, overwrite: bool = False) -> str:
                     "Bitte unter einem anderen Namen speichern.")
         if file.exists() and not overwrite:
             return f"'{path}' existiert bereits. Mit overwrite=True überschreiben."
-        file.parent.mkdir(parents=True, exist_ok=True)
-        file.write_text(content, encoding="utf-8")
+        neu = not file.exists()
+        context = getattr(runtime, "context", None)
+        reserviert = neu and getattr(context, "geschrieben", None) is not None
+        if reserviert:
+            with _schreib_lock:
+                if context.geschrieben >= MAX_NEUE_DATEIEN:
+                    return FIRMENWISSEN_DATEI_LIMIT
+                context.geschrieben += 1  # Platz reservieren, bevor geschrieben wird
+        try:
+            file.parent.mkdir(parents=True, exist_ok=True)
+            file.write_text(content, encoding="utf-8")
+        except OSError:
+            if reserviert:
+                with _schreib_lock:
+                    context.geschrieben -= 1  # Schreiben gescheitert: Platz wieder freigeben
+            raise
     except (PermissionError, OSError) as exc:
         return str(exc)
     logger.info("write_file: %s", file)
@@ -125,7 +172,7 @@ def write_file(path: str, content: str, overwrite: bool = False) -> str:
 
 
 @tool
-def make_directory(path: str) -> str:
+def make_directory(path: str, runtime: ToolRuntime[Any]) -> str:
     """Legt einen Ordner im Workspace an.
 
     Args:
@@ -133,6 +180,8 @@ def make_directory(path: str) -> str:
     """
     try:
         directory = _resolve(path)
+        if _firmenwissen_aus(runtime) and _gesperrt(directory):
+            return FIRMENWISSEN_GESPERRT
         directory.mkdir(parents=True, exist_ok=True)
     except (PermissionError, OSError) as exc:
         return str(exc)
@@ -140,7 +189,7 @@ def make_directory(path: str) -> str:
 
 
 @tool
-def search_files(pattern: str) -> str:
+def search_files(pattern: str, runtime: ToolRuntime[Any]) -> str:
     """Sucht Dateien im Workspace per Glob-Muster, z. B. "*.pdf" oder "**/*.md".
 
     Args:
@@ -148,7 +197,10 @@ def search_files(pattern: str) -> str:
     """
     root = config.WORKSPACE_DIR.resolve()
     try:
-        matches = [_relative(p) for p in sorted(root.glob(pattern)) if p.resolve() == root or root in p.resolve().parents]
+        treffer = [p for p in sorted(root.glob(pattern)) if p.resolve() == root or root in p.resolve().parents]
+        if _firmenwissen_aus(runtime):
+            treffer = [p for p in treffer if not _gesperrt(p.resolve())]
+        matches = [_relative(p) for p in treffer]
     except (ValueError, OSError) as exc:
         return f"Ungültiges Muster: {exc}"
     return "\n".join(matches[:100]) or "Keine Treffer."

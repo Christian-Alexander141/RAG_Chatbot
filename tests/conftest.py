@@ -9,6 +9,14 @@ from rag_chatpipline import config  # noqa: E402
 
 
 @pytest.fixture(autouse=True)
+def ollama_cache_leeren():
+    """Jeder Test startet mit leerem Ollama-Cache, damit keine /api/tags-Ergebnisse des Vortests sichtbar sind."""
+    from rag_chatpipline import ollama_models
+
+    ollama_models.reset_cache()
+
+
+@pytest.fixture(autouse=True)
 def no_prompt_model(monkeypatch):
     """Der Bild-Agent fragt in Tests kein echtes Ollama-Modell; der Bildwunsch geht unverändert weiter."""
     from Agents import image_agent

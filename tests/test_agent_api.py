@@ -377,6 +377,7 @@ def test_modell_fallback_und_denken(monkeypatch):
 
     local = {"granite4.1:3b": ["completion", "tools"], "qwen3.5:2b": ["completion", "tools", "thinking"]}
     monkeypatch.setattr(ollama_models, "local_models", lambda: local)
+    monkeypatch.setattr(ollama_models, "cloud_models", lambda: {})
     monkeypatch.setattr(chat_agent.knowledge_base, "require_ollama_model", lambda name: None)
     monkeypatch.setattr(config, "AGENT_REASONING", None)
 
@@ -399,9 +400,46 @@ def test_modell_fallback_und_denken(monkeypatch):
     assert writer.temperature == 0.3 and writer.reasoning is True  # qwen kann denken, Writer bleibt wärmer
 
     monkeypatch.setattr(ollama_models, "local_models", lambda: {})  # Ollama weg: Namen unverändert
+    monkeypatch.setattr(ollama_models, "cloud_models", lambda: {})
     assert chat_agent._verfuegbares_modell("gibt-es-nicht", "tools") == "gibt-es-nicht"
     monkeypatch.setattr(config, "AGENT_REASONING", True)  # erzwingt das Denken für jedes Modell
     assert chat_agent._denkt_das_modell("granite4.1:3b") is True
+
+
+def test_cloud_modell_bleibt_erhalten_und_ersatz_kommt_nie_aus_cloud(monkeypatch):
+    """Ein getragener Cloud-Modellname bleibt unverändert; als Ersatz kommen nur lokale Modelle infrage."""
+    from rag_chatpipline import ollama_models
+
+    lokal = {"granite4.1:3b": ["completion", "tools"]}
+    cloud = {"cloud:120b": ["completion", "tools"]}
+    monkeypatch.setattr(ollama_models, "local_models", lambda: lokal)
+    monkeypatch.setattr(ollama_models, "cloud_models", lambda: cloud)
+
+    # Cloud-Modell ist bei Ollama eingetragen: Name bleibt, auch für die Fähigkeit tools
+    assert chat_agent._verfuegbares_modell("cloud:120b", "tools") == "cloud:120b"
+    # Unbekannter Name: Ersatz aus den lokalen Modellen, nie aus Cloud
+    assert chat_agent._verfuegbares_modell("weg:7b", "tools") == "granite4.1:3b"
+
+
+def test_ersatz_bleibt_unveraendert_wenn_nur_cloud_die_faehigkeit_hat(monkeypatch):
+    """Kann nur ein Cloud-Modell tools, wird kein Cloud-Modell als Ersatz genommen: Name bleibt."""
+    from rag_chatpipline import ollama_models
+
+    monkeypatch.setattr(ollama_models, "local_models", lambda: {"klein:2b": ["completion"]})
+    monkeypatch.setattr(ollama_models, "cloud_models", lambda: {"cloud:120b": ["completion", "tools"]})
+    assert chat_agent._verfuegbares_modell("weg:7b", "tools") == "weg:7b"
+
+
+def test_denken_kommt_auch_von_cloud_modellen(monkeypatch):
+    from rag_chatpipline import ollama_models
+
+    monkeypatch.setattr(ollama_models, "local_models", lambda: {"granite4.1:3b": ["completion", "tools"]})
+    monkeypatch.setattr(ollama_models, "cloud_models", lambda: {"cloud:120b": ["completion", "tools", "thinking"]})
+    monkeypatch.setattr(config, "AGENT_REASONING", None)
+
+    assert chat_agent._denkt_das_modell("cloud:120b") is True   # thinking-Fähigkeit vom Cloud-Modell
+    assert chat_agent._denkt_das_modell("granite4.1:3b") is False
+    assert chat_agent._denkt_das_modell("unbekannt:1b") is False
 
 
 def test_writer_prompt_hat_ein_beispiel_zum_zitieren():

@@ -105,6 +105,38 @@ def test_cloud_models_schalter_ist_pro_nutzer_gespeichert(monkeypatch, tmp_path)
     assert user_settings.cloud("anna") is False
 
 
+def test_auto_models_und_rag_pro_nutzer_gespeichert(monkeypatch, tmp_path):
+    """Automatische Modellwahl und Firmenwissen: je Nutzer gespeichert, Defaults beim Aufruf gelesen."""
+    monkeypatch.setattr(user_settings, "SETTINGS_FILE", tmp_path / "user_settings.json")
+    monkeypatch.setattr(config, "ROUTER_DEFAULT", True)
+    assert user_settings.auto_models("anna") is True   # Standard: ROUTER_DEFAULT
+    assert user_settings.rag("anna") is True           # Standard: Firmenwissen an
+
+    monkeypatch.setattr(config, "ROUTER_DEFAULT", False)  # wird beim Aufruf gelesen, nicht beim Import
+    assert user_settings.auto_models("anna") is False
+
+    user_settings.set_auto_models("anna", True)
+    user_settings.set_rag("anna", False)
+    assert user_settings.auto_models("anna") is True and user_settings.auto_models("ben") is False
+    assert user_settings.rag("anna") is False and user_settings.rag("ben") is True  # je Nutzer
+
+
+def test_save_und_load_lassen_auto_models_und_rag_stehen(monkeypatch, tmp_path):
+    """save() einer ModelChoice behält die Schalter, load() liefert nur die ModelChoice-Felder."""
+    monkeypatch.setattr(user_settings, "SETTINGS_FILE", tmp_path / "user_settings.json")
+    user_settings.set_auto_models("anna", False)
+    user_settings.set_rag("anna", False)
+
+    user_settings.save("anna", ModelChoice("chat-a", "agent-a", "prompt-a", "bild-a"))
+
+    assert user_settings.auto_models("anna") is False  # save() wirft die Schalter nicht weg
+    assert user_settings.rag("anna") is False
+    geladen = user_settings.load("anna")
+    assert geladen == {"chat": "chat-a", "agent": "agent-a", "image_prompt": "prompt-a", "image": "bild-a",
+                       "video": ""}
+    assert "auto_models" not in geladen and "rag" not in geladen  # load() gibt sie nicht zurück
+
+
 def test_gewaehltes_cloud_modell_faellt_zurueck_wenn_der_schalter_aus_ist(monkeypatch):
     """Schalter aus: Ein vorher gewähltes Cloud-Modell klemmt auf das erste verfügbare lokale."""
     monkeypatch.setattr(config, "CHAT_MODEL", "standard-chat")

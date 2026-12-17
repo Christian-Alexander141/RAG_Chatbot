@@ -16,6 +16,10 @@
   noch Zugang hat, und nur Admins wählen das Embedding-Modell, schalten Plugins für alle an und ab und löschen
   oder ersetzen Dokumente. Cloud-Modelle (fremde Server!) wählt jeder Nutzer selbst: in den Einstellungen
   über den Schalter „Cloud-Modelle erlauben“.
+- Firmenwissen (Dokumentsuche) lässt sich im Chat über das Auswahlfeld „Firmenwissen“ im Eingabefeld
+  an- und abschalten (je Nutzer gespeichert); die automatische Modellwahl über den Schalter in den
+  Einstellungen (Standard: ROUTER_DEFAULT). Der Arbeitsschritt „Modellwahl“ zeigt Stufe, Ziel und
+  Modelle des Routers.
 """
 import asyncio
 import logging
@@ -31,6 +35,7 @@ from chainlit.input_widget import Select, Switch
 from chainlit.types import InputAudioChunk, ThreadDict
 
 import user_settings
+import chat_optionen
 import example_questions
 from Agents import neural_networks, plugins, speech
 from Agents.chat_agent import chat_stream, reset_agents, seed_history
@@ -49,7 +54,11 @@ HELP = (
     "Das dauert einige Minuten.\n"
     "- **Spracheingabe:** Mikrofon-Knopf neben dem Eingabefeld drücken, sprechen, zum Beenden erneut drücken.\n"
     "- **Alte Chats** findest du in der linken Seitenleiste.\n"
-    "- **Modelle** wählst du im Benutzermenü (oben rechts) unter *Einstellungen*."
+    "- **Modelle** wählst du im Benutzermenü (oben rechts) unter *Einstellungen*. Dort schaltest du auch die "
+    "*automatische Modellwahl* um: Dann wählt der Chatbot je nach Frage ein kleines lokales, ein großes "
+    "lokales oder (wenn Cloud-Modelle erlaubt sind) ein Cloud-Modell.\n"
+    "- **Firmenwissen an/aus:** Auswahlfeld im Eingabefeld. *Firmenwissen aus* heißt: keine Dokumentsuche, "
+    "die Antwort kommt aus dem allgemeinen Wissen des Modells."
 )
 
 SETTINGS_LABELS = {
@@ -161,6 +170,13 @@ async def _send_settings() -> None:
     choice = user_settings.resolve(user_settings.load(_user_id()), available)
     cl.user_session.set("models", choice)
     widgets = []
+    # Automatische Modellwahl ganz oben: Einfache Fragen beantwortet ein kleines lokales Modell,
+    # komplexe ein großes; sehr komplexe gehen in die Cloud, wenn Cloud-Modelle erlaubt sind.
+    widgets.append(Switch(id="auto_models", label="Automatische Modellwahl",
+                          initial=user_settings.auto_models(_user_id()),
+                          description="Einfache Fragen beantwortet ein kleines lokales Modell, komplexe ein "
+                                      "großes. Sind Cloud-Modelle erlaubt, gehen sehr komplexe Fragen in die "
+                                      "Cloud. Die Modelle unten gelten, wenn der Schalter aus ist."))
     # Cloud-Modelle gibt es nur auf ausdrücklichen Wunsch: Der Schalter steht über der Modellauswahl.
     # Gibt es keine (in Ollama eingerichteten) Cloud-Modelle, fehlt der Schalter ganz.
     if await cl.make_async(lambda: bool(ollama_models.cloud_models()))():
@@ -206,6 +222,13 @@ async def _send_settings() -> None:
 async def settings_update(settings: dict) -> None:
     if not await _has_access():
         return
+    # Schalter „Automatische Modellwahl": je Nutzer gespeichert und in die Sitzung übernommen.
+    if "auto_models" in settings:
+        an = bool(settings["auto_models"])
+        if an != user_settings.auto_models(_user_id()):
+            await cl.make_async(user_settings.set_auto_models)(_user_id(), an)
+            cl.user_session.set("auto_models", an)
+            await cl.Message(f"Automatische Modellwahl ist jetzt **{'an' if an else 'aus'}**.").send()
     # Zuerst der Cloud-Schalter: Er bestimmt, welche Modelle dieser Nutzer überhaupt wählen darf.
     cloud_geaendert = "cloud_models" in settings and bool(settings["cloud_models"]) != _may_use_cloud()
     if cloud_geaendert:
@@ -263,11 +286,29 @@ async def settings_update(settings: dict) -> None:
                              + ". Neue Anfragen nutzen die Auswahl sofort.").send()
 
 
+async def _send_modes() -> None:
+    """Auswahlfeld „Firmenwissen“ im Eingabefeld senden; default steht auf der gespeicherten Wahl.
+    Setzt auch den Sitzungswert „rag“."""
+    rag_an = user_settings.rag(_user_id())
+    cl.user_session.set("rag", rag_an)
+    await cl.context.emitter.set_modes([cl.Mode(
+        id=chat_optionen.FIRMENWISSEN, name="Firmenwissen", options=[
+            cl.ModeOption(id=chat_optionen.AN, name="Firmenwissen an", icon="book-open",
+                          description="Antworten stützen sich auf die hochgeladenen Firmendokumente.",
+                          default=rag_an),
+            cl.ModeOption(id=chat_optionen.AUS, name="Firmenwissen aus", icon="book-x",
+                          description="Keine Dokumentsuche: Antwort aus dem allgemeinen Wissen des Modells.",
+                          default=not rag_an),
+        ])])
+
+
 @cl.on_chat_start
 async def start() -> None:
     if not await _has_access():
         return
+    cl.user_session.set("auto_models", user_settings.auto_models(_user_id()))
     await _send_settings()
+    await _send_modes()
     text = HELP
     networks = await cl.make_async(neural_networks.labels)()
     if networks:
@@ -298,7 +339,9 @@ async def resume(thread: ThreadDict) -> None:
     ]
     if not await _has_access():
         return
+    cl.user_session.set("auto_models", user_settings.auto_models(_user_id()))
     await _send_settings()
+    await _send_modes()
     models = cl.user_session.get("models")
     await cl.make_async(seed_history)(thread["id"], exchanges, None, models.agent,
                                       cl.user_session.get("groups"))
@@ -353,6 +396,12 @@ async def on_message(message: cl.Message) -> None:
         return
     if attachments:  # So weiß der Agent, unter welchem Pfad er die Dateien an Tools übergeben kann.
         text += "\n\n[Angehängte Dateien im Workspace: " + ", ".join(f"`{p}`" for p in attachments) + "]"
+    # Firmenwissen-Schalter: Die getippte Nachricht trägt die aktuelle Wahl in message.modes mit.
+    sitzung_rag = bool(cl.user_session.get("rag", True))
+    rag_jetzt = chat_optionen.rag_aus_modes(message.modes, sitzung_rag)
+    if rag_jetzt != sitzung_rag:  # neue Wahl: in der Sitzung und dauerhaft je Nutzer speichern
+        cl.user_session.set("rag", rag_jetzt)
+        await cl.make_async(user_settings.set_rag)(_user_id(), rag_jetzt)
     cl.user_session.set("thread_named", True)  # Chainlit benennt den Chat nach der ersten getippten Nachricht
     await _answer(text, question=message.content.strip())
 
@@ -427,12 +476,21 @@ async def _answer(text: str, question: Optional[str] = None) -> None:
     result: Optional[dict] = None
 
     events = chat_stream(text, cl.context.session.thread_id, models=cl.user_session.get("models"),
-                         groups=cl.user_session.get("groups"))
+                         groups=cl.user_session.get("groups"),
+                         auto_models=bool(cl.user_session.get("auto_models", config.ROUTER_DEFAULT)),
+                         cloud=_may_use_cloud(),
+                         rag=bool(cl.user_session.get("rag", True)))
     done = object()
     try:
         while (event := await cl.make_async(next)(events, done)) is not done:
             kind = event["event"]
-            if kind == "retrieval_start":
+            if kind == "routing":
+                # Arbeitsschritt „Modellwahl“: sofort abgeschlossen, ersetzt nicht den laufenden Schritt.
+                step = cl.Step(name="Modellwahl", type="run")
+                step.output = chat_optionen.routing_text(event)
+                await step.send()
+                await step.update()
+            elif kind == "retrieval_start":
                 current = cl.Step(name="Wissensbasis durchsuchen", type="retrieval")
                 await current.send()
             elif kind == "retrieval_end":

@@ -97,6 +97,32 @@ Die Grafik lässt sich in [draw.io](https://www.drawio.com) bearbeiten: `docs/ab
 - **Bild-Agent** (`IMAGE_PROMPT_MODEL`): macht aus dem Bildwunsch einen detaillierten englischen Prompt. Bezüge auf den bisherigen Chat („mach noch eins davon“) löst er über den Gesprächsverlauf auf. Ist kein Modell erreichbar, geht der Wunsch unverändert an FLUX.
 - **Video-Agent** (dasselbe Modell wie der Bild-Agent): schreibt aus dem Videowunsch einen englischen Prompt mit Handlung, Kameraführung und Ton und gibt ihn an das Videomodell, bei Bezug auf ein Bild zusammen mit diesem Bild als Startbild.
 
+### Automatische Modellwahl
+
+Ist der Schalter *Automatische Modellwahl* in den [Einstellungen](#einstellungen) an (Standard `ROUTER_DEFAULT`), stuft der Router (`src/Agents/model_router.py`) jede Frage ein und wählt das Modell — ohne Modelllauf, also ohne Wartezeit:
+
+| Stufe | Ziel |
+|---|---|
+| einfach | kleines lokales Modell |
+| komplex | großes lokales Modell, sonst Cloud (falls erlaubt), sonst kleines |
+| sehr komplex | Cloud (falls erlaubt), sonst großes lokales, sonst kleines |
+
+- **Einstufung in Punkten:** +2 für Analyse und für Code/Rechnen, +1 für Texterstellung, Länge, mehrere Fragen und Anhang. Eine Begrüßung ist immer einfach. Ab `ROUTER_COMPLEX_SCORE` Punkten gilt eine Frage als komplex, ab `ROUTER_VERY_COMPLEX_SCORE` als sehr komplex.
+- **Klein und groß:** Bis `ROUTER_SMALL_MAX_B` Milliarden Parametern gilt ein Modell als klein, darüber als groß. Modelle mit Tool-Calling haben Vorrang. Kann das große Modell keine Tools, arbeitet das kleine als Werkzeug-Agent, und das große schreibt die Antwort.
+- Bild-, Video- und Dokumentanfragen laufen nicht über den Router.
+- Der Arbeitsschritt *Modellwahl* im Chat zeigt Stufe, Gründe, gewähltes Modell und gegebenenfalls einen Rückfall-Hinweis.
+- Tipp: Ist kein großes lokales Modell installiert (z. B. keines ab 7B mit Tool-Calling), beantwortet das kleine auch komplexe Fragen — sofern die Cloud nicht erlaubt ist. Abhilfe: `ollama pull <größeres-modell>` oder `ROUTER_LARGE_MODEL` setzen.
+
+### Firmenwissen an/aus
+
+Über das Auswahlfeld *Firmenwissen* im Eingabefeld lässt sich die Dokumentsuche an- und abschalten; die Wahl ist pro Nutzer gespeichert. *Firmenwissen aus* bedeutet:
+
+- keine Dokumentsuche und kein Tool `search_documents` — auch Dokumentanfragen („Gib mir die Reisekostenrichtlinie“) gehen dann an den Agenten,
+- die Fußzeile „(Firmenwissen ausgeschaltet: Antwort aus dem internen Wissen des Modells.)“ statt eines Quellenverweises,
+- kein Eintrag im Wissenslücken-Protokoll (`memory/wissensluecken.jsonl`).
+
+Mit ausgeschaltetem Firmenwissen sperren auch die Datei-Tools (`list_files`, `read_file`, `write_file`, `make_directory`, `search_files`) den Ordner `Dateien/` (Firmendokumente); andere Ordner im Workspace bleiben nutzbar. Die Spracheingabe nutzt die Wahl der letzten getippten Nachricht.
+
 ### Hybride Suche
 
 Die Wissensbasis sucht auf zwei Wegen und führt die Ergebnisse zusammen:
@@ -158,6 +184,7 @@ Plugins erweitern den Chatbot um feste Aufgaben, ganz ohne eigenes KI-Wissen im 
 - **Angehängte Bilder** und andere Dateien, die keine Dokumente sind, landen in `workspace/Uploads/`. Der Agent erfährt ihren Pfad und kann sie an eigene neuronale Netze oder den Video-Agenten geben („Welche Ziffer steht auf dem Bild?“, „Mach daraus ein Video“).
 - **Videos** erscheinen mit Player unter der Antwort, dazu ein Link *Video öffnen*. In wieder geöffneten alten Chats bleibt nur der Link.
 - **Spracheingabe:** Mikrofon-Knopf neben dem Eingabefeld drücken, sprechen, zum Beenden erneut drücken. Der erkannte Text erscheint als deine Nachricht und wird beantwortet wie eine getippte. Siehe [Spracheingabe](#spracheingabe).
+- **Firmenwissen an/aus:** Das Auswahlfeld *Firmenwissen* im Eingabefeld schaltet die Dokumentsuche an und aus (je Nutzer gespeichert). *Firmenwissen aus* heißt: keine Dokumentsuche, die Antwort kommt aus dem allgemeinen Wissen des Modells (siehe [So arbeitet der Chatbot](#so-arbeitet-der-chatbot)).
 - **Dokumente direkt:** „Gib mir die Reisekostenrichtlinie“ antwortet sofort mit einem Link zum Dokument.
 - **Alte Chats** (linke Seitenleiste): Chats werden in `memory/chainlit.db` gespeichert und lassen sich wieder öffnen. Der Gesprächsverlauf wird dabei für das Modell wiederhergestellt, auch nach einem Neustart.
 - **Vorlesen:** Button an jeder neuen Antwort (nicht in wieder geöffneten alten Chats).
@@ -169,22 +196,24 @@ Plugins erweitern den Chatbot um feste Aufgaben, ganz ohne eigenes KI-Wissen im 
 
 | Einstellung | Wofür | Zur Auswahl |
 |---|---|---|
-| Chat-Modell | formuliert die Antworten | lokale Ollama-Sprachmodelle (Admins: auch Cloud-Modelle) |
-| Werkzeug-Agent | Dokumentsuche, Dateien | lokale Ollama-Modelle mit Tool-Calling (Admins: auch Cloud-Modelle) |
-| Bild- und Video-Agent | schreibt die Prompts für FLUX und das Videomodell | lokale Ollama-Sprachmodelle (Admins: auch Cloud-Modelle) |
+| Automatische Modellwahl | wählt je nach Frage kleines, großes oder Cloud-Modell | Schalter, Standard `ROUTER_DEFAULT` |
+| Chat-Modell | formuliert die Antworten | lokale Ollama-Sprachmodelle; Cloud-Modelle nach dem Schalter „Cloud-Modelle erlauben“ |
+| Werkzeug-Agent | Dokumentsuche, Dateien | lokale Ollama-Modelle mit Tool-Calling; Cloud-Modelle nach dem Schalter „Cloud-Modelle erlauben“ |
+| Bild- und Video-Agent | schreibt die Prompts für FLUX und das Videomodell | lokale Ollama-Sprachmodelle; Cloud-Modelle nach dem Schalter „Cloud-Modelle erlauben“ |
 | Bildmodell | erzeugt die Bilder | vollständig heruntergeladene Modelle unter `models/` |
 | Videomodell | erzeugt die Videos | vollständig heruntergeladene Modelle unter `models/video/` |
 | Embedding-Modell (für alle Nutzer) | Bedeutungssuche in der Wissensbasis | lokale Ollama-Embedding-Modelle; mit AD-Anmeldung nur für Admins |
 
-- **Nur lokale Modelle:** Cloud-Modelle von Ollama (z. B. `gpt-oss:120b-cloud`) erscheinen absichtlich nicht, weil sie Daten an fremde Server schicken würden. Ausnahme: Mit der [Anmeldung mit Active Directory](#anmeldung-mit-active-directory-optional) bekommen Admins sie als Chat-, Agent- und Prompt-Modell angeboten. Embedding-Modelle sind immer lokal, sonst gingen alle Dokumente der Wissensbasis an fremde Server. Sie erscheinen nur im Feld *Embedding-Modell*.
-- **Admins (nur mit AD-Anmeldung):** Nur Mitglieder von `AD_ADMIN_GROUPS` sehen das Feld *Embedding-Modell* und die Cloud-Modelle. Ohne AD-Anmeldung gibt es keine Admins: Das Embedding-Modell kann jeder wählen, Cloud-Modelle niemand. Der Server prüft jede Wahl nach, ein nicht angebotenes Modell lässt sich auch nicht über den Browser unterschieben.
+- **Cloud-Modelle:** Cloud-Modelle von Ollama (z. B. `gpt-oss:120b-cloud`) schicken Daten an fremde Server und erscheinen deshalb erst, wenn der Schalter *Cloud-Modelle erlauben* ganz oben im Dialog eingeschaltet ist (pro Nutzer gespeichert, anfangs aus, mit Hinweis auf fremde Server). Kennt Ollama keine Cloud-Modelle, fehlt der Schalter ganz. Eingeschaltet erscheinen sie als Chat-, Agent- und Prompt-Modell. Embedding-Modelle sind immer lokal, sonst gingen alle Dokumente der Wissensbasis an fremde Server. Sie erscheinen nur im Feld *Embedding-Modell*.
+- **Admins (nur mit AD-Anmeldung):** Nur Mitglieder von `AD_ADMIN_GROUPS` sehen das Feld *Embedding-Modell* und dürfen Dokumente der Wissensbasis löschen oder ersetzen. Ohne AD-Anmeldung gibt es keine Admins: Das Embedding-Modell kann jeder wählen. Cloud-Modelle schaltet dagegen jeder Nutzer selbst über den Schalter *Cloud-Modelle erlauben* frei. Der Server prüft jede Wahl nach, ein nicht angebotenes Modell lässt sich auch nicht über den Browser unterschieben.
+- **Automatische Modellwahl:** Ganz oben im Dialog steht der Schalter *Automatische Modellwahl* (Standard `ROUTER_DEFAULT`, pro Nutzer gespeichert). Ist er an, wählt der Router je nach Frage das Modell (siehe [So arbeitet der Chatbot](#so-arbeitet-der-chatbot)); Chat-Modell und Werkzeug-Agent gelten dann nur noch als Rückfall — etwa wenn Ollama nicht erreichbar ist.
 - **Speicherung:** Die Wahl gilt sofort und wird pro Nutzer in `memory/user_settings.json` gespeichert. Ist ein gespeichertes Modell nicht mehr installiert, nimmt die App den Standard aus der Konfiguration und, falls auch der fehlt, das erste verfügbare Modell.
 - **Gesprächsverlauf:** Ein Wechsel des Agent-Modells mitten im Chat behält den Verlauf.
 - **Embedding-Modell:** Es gehört zur gemeinsamen Wissensbasis und gilt deshalb für **alle** Nutzer (gespeichert in `memory/app_settings.json`). Jedes Embedding-Modell hat in Qdrant eine eigene Sammlung. Beim Wechsel liest die App die Dokumente aus dem Dokumentenordner mit dem neuen Modell ein, eine Meldung im Chat zeigt Beginn und Ende. Wechselt man zu einem früher genutzten Modell zurück, werden nur die inzwischen hinzugekommenen Dokumente eingelesen. Ist das eingestellte Modell nicht installiert und wurde noch keins gewählt, nimmt die App das erste installierte Embedding-Modell.
 - **Menüpunkt:** Chainlit bietet im Benutzermenü keine eigenen Einträge an. Den Punkt *Einstellungen* fügt `src/ui/public/user_menu_settings.js` ein. Fehlt er nach einem Chainlit-Update, öffnet das Zahnrad neben dem Eingabefeld denselben Dialog.
 - **Plugins:** Der Dialog führt außerdem jedes verfügbare Plugin mit einem Schalter (siehe [Plugins](#plugins-automatisierungen)). Die Wahl gilt für alle Nutzer, ändern dürfen sie nur Admins (mit AD-Anmeldung); abgeschaltete Plugins ruft der Agent nie auf. Plugins mit Gruppen-Einschränkung nennt der Schalter mit ihren Gruppen.
 
-Die REST-API (`POST /chat`) nutzt immer die Standardmodelle aus der Konfiguration.
+Die REST-API (`POST /chat`) wählt die Modelle wie die Oberfläche automatisch, geht dabei aber nie in die Cloud; mit `autoModels=false` gelten die Standardmodelle aus der Konfiguration (siehe [API](#api)).
 
 ## Bildgenerierung
 
@@ -276,7 +305,7 @@ Unter Windows (PowerShell) heißt es `$env:AD_ENABLED="true"` usw. Die Werte obe
 - Wird ein Konto im AD gesperrt, kann es je nach Aufbau einige Sekunden dauern, bis alle Domänencontroller davon wissen.
 - Das Passwort geht nur verschlüsselt zum Domänencontroller: mit `ldaps://`, oder mit `ldap://` und StartTLS. Der Chatbot prüft das Zertifikat des Domänencontrollers. Stammt es von der eigenen Zertifizierungsstelle der Firma und kennt das Betriebssystem diese nicht, gibt `AD_CA_FILE` ihr Zertifikat (PEM) an.
 - `AD_ALLOWED_GROUPS` beschränkt den Zugang auf Mitglieder bestimmter Gruppen (Name oder DN, mehrere mit `;` getrennt). Mitgliedschaften über verschachtelte Gruppen zählen mit. Die primäre Gruppe eines Kontos (meist *Domänen-Benutzer*) zählt nicht, dafür eine eigene Gruppe anlegen.
-- `AD_ADMIN_GROUPS` (gleiche Schreibweise) bestimmt die Admins. Nur sie wählen das Embedding-Modell für alle, dürfen Cloud-Modelle nutzen (siehe [Einstellungen](#einstellungen)) und Dokumente der Wissensbasis löschen. Hochladen darf jeder. Ein Dokument unter einem schon vorhandenen Namen hochzuladen ersetzt das alte, das gilt als Löschen: Ohne Admin-Rechte wird so ein Upload mit einem Hinweis abgelehnt, die Datei muss dann anders heißen. Admins haben immer Zugang, auch ohne Mitgliedschaft in `AD_ALLOWED_GROUPS`. Wer aus der Admin-Gruppe entfernt wird, verliert die Rechte beim nächsten Schritt im Chat, ein gewähltes Cloud-Modell wird durch ein lokales ersetzt.
+- `AD_ADMIN_GROUPS` (gleiche Schreibweise) bestimmt die Admins. Nur sie wählen das Embedding-Modell für alle (siehe [Einstellungen](#einstellungen)) und dürfen Dokumente der Wissensbasis löschen oder ersetzen. Cloud-Modelle schaltet dagegen jeder Nutzer selbst in den Einstellungen frei. Hochladen darf jeder. Ein Dokument unter einem schon vorhandenen Namen hochzuladen ersetzt das alte, das gilt als Löschen: Ohne Admin-Rechte wird so ein Upload mit einem Hinweis abgelehnt, die Datei muss dann anders heißen. Admins haben immer Zugang, auch ohne Mitgliedschaft in `AD_ALLOWED_GROUPS`. Wer aus der Admin-Gruppe entfernt wird, verliert die Rechte beim nächsten Schritt im Chat.
 - Kennung im Chatbot ist der Anmeldename (`sAMAccountName`) in Kleinbuchstaben, daran hängen Chats und Einstellungen. Was bisher unter dem Nutzer `lokal` gespeichert ist, sehen die AD-Nutzer nicht.
 - Nach 5 Fehlversuchen nimmt der Chatbot für diesen Benutzernamen 15 Minuten lang keine Anmeldung an und fragt das AD in der Zeit nicht. So lässt sich ein Konto nicht über den Chatbot im AD sperren.
 - Eine Anmeldung gilt bis zu 15 Tage (`user_session_timeout` in `src/ui/.chainlit/config.toml`), solange das Konto im AD Zugang hat.
@@ -298,6 +327,7 @@ Unter Windows (PowerShell) heißt es `$env:AD_ENABLED="true"` usw. Die Werte obe
 | `RETRIEVAL_MODE` | `hybrid` | `hybrid` (Embeddings + BM25) oder `dense` (nur Embeddings, zum Vergleich) |
 | `AGENT_REASONING` | leer | `true`/`false` schaltet das Denken des Agent-Modells ein/aus |
 | `OLLAMA_BASE_URL` | `http://localhost:11434` | Ollama-Adresse |
+| `OLLAMA_CACHE_SECONDS` | `60` | Sekunden, die die Antworten von `/api/tags` und `/api/show` gecacht bleiben (`0` = Cache aus) |
 | `WORKSPACE_DIR` | `./workspace` | Einziger Ordner, auf den der Agent zugreifen darf |
 | `IMAGE_BACKEND` | `flux` | `flux` oder `mock` (graues Platzhalterbild zum Testen) |
 | `FLUX_MODEL` | `black-forest-labs/FLUX.2-klein-4B` | Bildmodell, das der Installer von Hugging Face lädt |
@@ -322,12 +352,19 @@ Unter Windows (PowerShell) heißt es `$env:AD_ENABLED="true"` usw. Die Werte obe
 | `AD_DOMAIN` | leer | DNS-Name der Domäne, z. B. `firma.local` |
 | `AD_BASE_DN` | aus `AD_DOMAIN` | Suchbereich für Nutzer und Gruppen, z. B. `DC=firma,DC=local` |
 | `AD_ALLOWED_GROUPS` | leer | Nur Mitglieder dieser Gruppen dürfen sich anmelden (Name oder DN, mit `;` getrennt); leer = alle Konten der Domäne |
-| `AD_ADMIN_GROUPS` | leer | Admins (Schreibweise wie oben): wählen das Embedding-Modell und dürfen Cloud-Modelle nutzen; leer = keine Admins |
+| `AD_ADMIN_GROUPS` | leer | Admins (Schreibweise wie oben): wählen das Embedding-Modell und dürfen Dokumente löschen oder ersetzen; leer = keine Admins |
 | `AD_BIND_USER` | leer | Dienstkonto für die laufende Prüfung, ob Konten noch Zugang haben (nötig mit `AD_ENABLED`) |
 | `AD_BIND_PASSWORD`, `AD_BIND_PASSWORD_FILE` | leer | Passwort des Dienstkontos, direkt oder aus einer Datei (empfohlen) |
 | `AD_CHECK_SECONDS` | `10` | So lange gilt das Ergebnis der Prüfung, bevor das AD erneut gefragt wird (`0` = bei jeder Anfrage) |
 | `AD_CA_FILE` | leer | Zertifikat (PEM) der Zertifizierungsstelle der Domänencontroller; leer = Zertifikate des Betriebssystems |
 | `AD_TIMEOUT` | `5` | Sekunden Wartezeit je Domänencontroller |
+| `ROUTER_DEFAULT` | `true` | Automatische Modellwahl für Nutzer, die den Schalter in den Einstellungen noch nie bedient haben |
+| `ROUTER_SMALL_MODEL` | leer | festes kleines Modell für den Router, leer = automatisch das kleinste passende |
+| `ROUTER_LARGE_MODEL` | leer | festes großes lokales Modell für den Router, leer = automatisch das größte passende |
+| `ROUTER_CLOUD_MODEL` | leer | festes Cloud-Modell für den Router, leer = automatisch das größte passende |
+| `ROUTER_SMALL_MAX_B` | `4` | bis zu so vielen Milliarden Parametern gilt ein Modell als klein |
+| `ROUTER_COMPLEX_SCORE` | `2` | ab so vielen Punkten gilt eine Frage als komplex |
+| `ROUTER_VERY_COMPLEX_SCORE` | `4` | ab so vielen Punkten gilt eine Frage als sehr komplex |
 
 Die Modelle sind Standardwerte. Jeder Nutzer kann Chat-, Agent-, Bild- und Videomodelle in den Einstellungen für sich ändern. Das Embedding-Modell lässt sich dort für alle ändern, die Wissensbasis wird dann automatisch neu eingelesen.
 
@@ -335,7 +372,7 @@ Die Modelle sind Standardwerte. Jeder Nutzer kann Chat-, Agent-, Bild- und Video
 
 | Route | Zweck |
 |---|---|
-| `POST /chat` `{message, chatId?}` | Agent-Antwort `{text, chatId, images[], videos[]}` (`/rag` ist ein Alias) |
+| `POST /chat` `{message, chatId?, autoModels?, rag?}` | Agent-Antwort `{text, chatId, images[], videos[], model, stufe}` (`/rag` ist ein Alias) |
 | `POST /transcribe` (Datei im Feld `file`) | Spracheingabe: Audiodatei in Text umwandeln `{text}` |
 | `POST /feedback` `{rating, question?, answer?, reason?, chatId?}` | Bewertung einer Antwort speichern (Knöpfe der Oberfläche); `rating` ist `gut` oder `schlecht`, bei `schlecht` ist `reason` Pflicht |
 | `GET /documents`, `POST /documents`, `DELETE /documents/{name}` | Wissensbasis verwalten; mit AD-Anmeldung löschen (`403`) und ersetzen (`409`) nur Admins |
@@ -343,6 +380,8 @@ Die Modelle sind Standardwerte. Jeder Nutzer kann Chat-, Agent-, Bild- und Video
 | `GET /videos/{name}` | erzeugte Videos |
 | `GET /files/{name}` | Dokument der Wissensbasis zum Ansehen im Browser |
 | `GET /health` | Statusprüfung |
+
+`autoModels` (Standard `true`) schaltet die automatische Modellwahl ein, `rag` (Standard `true`) das Firmenwissen. Über die API gehen **nie** Cloud-Modelle, weil es dort keine Zustimmung des Nutzers gibt. Ohne `autoModels` gelten die Standardmodelle aus der Konfiguration. `model` ist das Modell der Schlussantwort, `stufe` die Router-Stufe (`""` ohne automatische Modellwahl).
 
 Die API hält den Verlauf pro `chatId` nur im Arbeitsspeicher. Die Oberfläche stellt ihn aus der gespeicherten Historie wieder her.
 
@@ -377,6 +416,7 @@ Alles, was zur Laufzeit entsteht, steht in `.gitignore` und landet nicht im Repo
 - `pyproject.toml`: Abhängigkeiten (Extras `dev`, `image` und `ad`)
 - `src/Agents/`
   - `chat_agent.py`: Ablauf einer Nachricht, Werkzeug-Agent und Chat-Modell
+  - `model_router.py`: automatische Modellwahl (Frage einstufen, Modell wählen, Rückfall mit Hinweis)
   - `document_lookup.py`: Dokumentsuche (Dokumentanfragen erkennen, Dateinamen abgleichen)
   - `plugins.py`: Plugins als Agent-Werkzeuge (Ordner `plugins/` einlesen, An-/Abschalten, Gruppen-Beschränkung)
   - `feedback.py`: Feedback und Wissenslücken speichern (`memory/feedback.jsonl`, `memory/wissensluecken.jsonl`)
@@ -391,7 +431,7 @@ Alles, was zur Laufzeit entsteht, steht in `.gitignore` und landet nicht im Repo
   - `models.py`: Modellwahl und Liste der lokalen Ollama-Modelle
 - `src/rag_chatpipline/`: `api_server.py` (FastAPI), `knowledge_base.py` (Qdrant, hybride Suche), `bm25.py`, `config.py`, `ad_auth.py` (Anmeldung mit Active Directory)
 - `src/ui/`: Chainlit-Oberfläche
-  - `chainlit_app.py`, `history_db.py` (Chat-Historie), `user_settings.py` (Einstellungen pro Nutzer), `example_questions.py` (Beispielfragen der Chips), `documents_panel.py` (Seitenleiste Wissensquellen)
+  - `chainlit_app.py`, `history_db.py` (Chat-Historie), `user_settings.py` (Einstellungen pro Nutzer), `chat_optionen.py` (Firmenwissen-Mode im Eingabefeld, Text für den Schritt „Modellwahl“), `example_questions.py` (Beispielfragen der Chips), `documents_panel.py` (Seitenleiste Wissensquellen)
   - `.chainlit/config.toml`
   - `public/user_menu_settings.js` (Menüpunkt *Einstellungen*, Feld *Benutzername* auf der Anmeldeseite), `public/plugins_menu.js` (Plugin-Menü, Puzzle- und Buch-Symbol), `public/elements/` (`SpeakButton.jsx`, `FeedbackButtons.jsx`, `ExampleChips.jsx`, `DocumentsPanel.jsx`)
 - `networks/`: eigene neuronale Netze, je Netz ein Ordner mit `network.py`
@@ -430,11 +470,23 @@ Alles, was zur Laufzeit entsteht, steht in `.gitignore` und landet nicht im Repo
 | `AD-Anmeldung: …` beim Start | `AD_ENABLED=true`, aber `AD_SERVER`, `AD_DOMAIN`, das Dienstkonto oder das Paket ldap3 fehlen (`./install.sh --ad`). |
 | „Dein Zugang lässt sich gerade nicht prüfen“ im Chat, niemand kommt mehr hinein | Das AD antwortet nicht oder lehnt das Dienstkonto ab (Passwort geändert oder abgelaufen, Konto gesperrt). Der Grund steht im Log des Servers, `python main.py --mode ad` prüft das Dienstkonto. |
 | „… gibt es in der Wissensbasis schon. Ersetzen und Löschen dürfen nur Admins“ | Mit AD-Anmeldung ersetzen nur Admins ein vorhandenes Dokument. Datei umbenennen oder einen Admin bitten, das alte Dokument zu löschen. Ohne Admin-Rechte fehlen auch die Löschknöpfe in der Seitenleiste. |
-| Feld *Embedding-Modell* oder Cloud-Modelle fehlen | Mit AD-Anmeldung nur für Admins (`AD_ADMIN_GROUPS`). Cloud-Modelle muss außerdem Ollama kennen (`ollama list`). |
+| Feld *Embedding-Modell* fehlt | Mit AD-Anmeldung nur für Admins (`AD_ADMIN_GROUPS`); ohne AD kann jeder das Embedding-Modell wählen. |
+| Schalter *Cloud-Modelle erlauben* fehlt | Ollama kennt keine Cloud-Modelle (`ollama list`). |
 | `certificate verify failed` bei der AD-Anmeldung | Das Zertifikat des Domänencontrollers ist nicht vertrauenswürdig: `AD_CA_FILE` auf das Zertifikat der Firmen-CA setzen. In `AD_SERVER` den Namen verwenden, auf den das Zertifikat ausgestellt ist. |
-| In den Einstellungen fehlen Modelle | Ollama läuft nicht oder das Modell ist ein Cloud- bzw. Embedding-Modell. Für den Werkzeug-Agenten erscheinen nur Modelle mit Tool-Calling. |
+| In den Einstellungen fehlen Modelle | Ollama läuft nicht oder das Modell ist ein Cloud- bzw. Embedding-Modell. Für den Werkzeug-Agenten erscheinen nur Modelle mit Tool-Calling. Cloud-Modelle erscheinen erst nach dem Schalter *Cloud-Modelle erlauben*. |
+| Komplexe Fragen beantwortet das kleine Modell | Es ist kein großes lokales Modell installiert, und die Cloud ist nicht erlaubt oder es gibt kein Cloud-Modell. Der Schritt *Modellwahl* im Chat nennt den Grund. Abhilfe: größeres Modell mit Tool-Calling installieren (`ollama pull …`, z. B. ab 7B) oder `ROUTER_LARGE_MODEL` setzen. |
+| Cloud-Modell meldet „410 Gone“ im Log | Das Modell gibt es bei Ollama nicht mehr. Abhilfe: `ollama rm <name>` — danach erscheint es nicht mehr in den Auswahllisten. |
 
 ## Änderungen
+
+**17.12.2026**
+
+- **Automatische Modellwahl (Router):** Ist der Schalter *Automatische Modellwahl* in den Einstellungen an (Standard `ROUTER_DEFAULT`, pro Nutzer), stuft `src/Agents/model_router.py` jede Frage ohne Modell in Punkte ein (Analyse, Code/Rechnen, Texterstellung, Länge, mehrere Fragen, Anhang; eine Begrüßung ist immer einfach) und wählt das Modell: einfache Fragen an ein kleines lokales, komplexe an ein großes lokales, sehr komplexe an ein Cloud-Modell (falls erlaubt) — mit Rückfallkette und Hinweis im Arbeitsschritt *Modellwahl*. Feste Modelle über `ROUTER_SMALL_MODEL`, `ROUTER_LARGE_MODEL`, `ROUTER_CLOUD_MODEL`; klein/groß über `ROUTER_SMALL_MAX_B`. Bild-, Video- und Dokumentanfragen laufen nicht über den Router.
+- **Firmenwissen an/aus:** Auswahlfeld *Firmenwissen* im Eingabefeld (je Nutzer gespeichert). Aus heißt: keine Dokumentsuche, kein Tool `search_documents`, Fußzeile „(Firmenwissen ausgeschaltet: …)“, kein Eintrag im Wissenslücken-Protokoll, und die Datei-Tools sperren den Ordner `Dateien/`.
+- **API:** `POST /chat` nimmt zusätzlich `autoModels` (Standard `true`) und `rag` (Standard `true`) entgegen und liefert zusätzlich `model` und `stufe`. Über die API gehen nie Cloud-Modelle.
+- **Cache:** Die Antworten von `/api/tags` und `/api/show` bleiben `OLLAMA_CACHE_SECONDS` Sekunden gecacht (Standard 60, `0` = aus); Fehlschläge werden nicht gecacht.
+- **Cloud-Modelle:** Ein bei Ollama eingetragener Cloud-Modellname wird nicht mehr still durch ein lokales Modell ersetzt; als Ersatz kommen nur lokale Modelle infrage. Das Denken (Thinking) wird auch für Cloud-Modelle erkannt.
+- **Datei-Werkzeuge:** Bei ausgeschaltetem Firmenwissen sperren die Datei-Tools den Ordner `Dateien/` (Firmendokumente) — auch über `../` oder Symlinks ist dann kein Zugriff möglich. `write_file` legt pro Anfrage höchstens 3 neue Dateien an, und der Agent-Prompt weist an, Dateiwerkzeuge nur auf ausdrücklichen Wunsch des Nutzers zu nutzen (nicht bei Wissensfragen oder Smalltalk).
 
 **13.12.2026**
 

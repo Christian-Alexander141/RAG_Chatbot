@@ -7,6 +7,8 @@ from pathlib import Path
 ROOT = Path(__file__).resolve().parents[2]
 
 OLLAMA_BASE_URL = os.getenv("OLLAMA_BASE_URL", "http://localhost:11434")
+# Sekunden, die die Antworten von /api/tags und /api/show gecacht bleiben (0 = Cache aus).
+OLLAMA_CACHE_SECONDS = int(os.getenv("OLLAMA_CACHE_SECONDS", "60"))
 # Chat-Modell: formuliert die Antworten an die Nutzer.
 CHAT_MODEL = os.getenv("CHAT_MODEL", "cas/teuken-7b-q4km:latest")
 # Agent-Modell: ruft Tools auf (braucht gutes Tool-Calling). Gleicher Name wie CHAT_MODEL = ein Modell für beides.
@@ -112,6 +114,20 @@ AD_CHECK_SECONDS = int(os.getenv("AD_CHECK_SECONDS", "10"))
 # Leer = Zertifikate des Betriebssystems.
 AD_CA_FILE = os.getenv("AD_CA_FILE", "")
 AD_TIMEOUT = int(os.getenv("AD_TIMEOUT", "5"))  # Sekunden je Domänencontroller
+
+# --- Automatische Modellwahl (Router, siehe src/Agents/model_router.py) ---
+# Automatische Modellwahl gilt für Nutzer, die den Schalter in den Einstellungen noch nie bedient haben.
+ROUTER_DEFAULT = os.getenv("ROUTER_DEFAULT", "true").strip().lower() in ("1", "true", "yes", "ja", "on")
+# Feste Modellvorgaben für den Router; leer = automatisch das kleinste/größte passende Modell.
+ROUTER_SMALL_MODEL = os.getenv("ROUTER_SMALL_MODEL", "")
+ROUTER_LARGE_MODEL = os.getenv("ROUTER_LARGE_MODEL", "")
+ROUTER_CLOUD_MODEL = os.getenv("ROUTER_CLOUD_MODEL", "")
+# Bis zu so vielen Milliarden Parametern gilt ein Modell als klein.
+ROUTER_SMALL_MAX_B = float(os.getenv("ROUTER_SMALL_MAX_B", "4"))
+# Punktschwellen der Einstufung: ab ROUTER_COMPLEX_SCORE gilt eine Frage als komplex,
+# ab ROUTER_VERY_COMPLEX_SCORE als sehr komplex.
+ROUTER_COMPLEX_SCORE = int(os.getenv("ROUTER_COMPLEX_SCORE", "2"))
+ROUTER_VERY_COMPLEX_SCORE = int(os.getenv("ROUTER_VERY_COMPLEX_SCORE", "4"))
 
 
 def ensure_dirs() -> None:
