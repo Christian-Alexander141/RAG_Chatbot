@@ -168,3 +168,27 @@ def test_kandinsky_prompt_is_encoded_before_the_video_model_is_loaded(workspace,
 
     with av.open(str(path)) as container:
         assert sorted(s.type for s in container.streams) == ["audio", "video"]
+
+
+def test_missing_package_while_loading_gives_install_hint(workspace, monkeypatch):
+    """So fiel torchvision auf: Der Tokenizer von Qwen2.5-VL braucht es erst beim Laden des echten Modells."""
+    import diffusers
+
+    model_dir = workspace / "modelle" / "Kandinsky-Test"
+    model_dir.mkdir(parents=True)
+    (model_dir / ".download-complete").touch()
+    (model_dir / "model_index.json").write_text(json.dumps({"_class_name": "Kandinsky6TI2VAPipeline",
+                                                            "text_encoder": ["transformers", "X"]}))
+
+    class MissingPackage(FakePipeline):
+        @classmethod
+        def from_pretrained(cls, model_dir, torch_dtype=None, **skip):
+            raise ImportError("\nQwen2VLVideoProcessor requires the Torchvision library but it was not found.\n")
+
+    monkeypatch.setattr(config, "VIDEO_BACKEND", "diffusers")
+    monkeypatch.setattr(config, "VIDEO_MODELS_DIR", model_dir.parent)
+    monkeypatch.setattr(diffusers, "DiffusionPipeline", MissingPackage)
+    monkeypatch.setattr(image_backend, "_free_vram_from_ollama", lambda: None)
+
+    text, artifact = video_agent.generate("a cat", "Kandinsky-Test")
+    assert artifact == {} and "Torchvision" in text and "install.sh --video" in text

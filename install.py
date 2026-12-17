@@ -134,7 +134,8 @@ def install(extras: list[str], force: bool) -> None:
     commands = [[python, "-m", "pip", "install", "--upgrade", "pip"]]
     if torch:
         print(f"PyTorch-Variante für dieses System: {torch}")
-        commands.append([python, "-m", "pip", "install", "torch", "--index-url", TORCH_INDEX + torch])
+        # torchvision aus derselben Quelle, sonst passt es nicht zur CUDA-Variante von torch
+        commands.append([python, "-m", "pip", "install", "torch", "torchvision", "--index-url", TORCH_INDEX + torch])
     commands.append([python, "-m", "pip", "install", target])
     for command in commands:
         if subprocess.run(command, cwd=ROOT).returncode != 0:

@@ -419,6 +419,7 @@ Alles, was zur Laufzeit entsteht, steht in `.gitignore` und landet nicht im Repo
 | Browser fragt nicht nach dem Mikrofon oder blockiert es | Der Browser erlaubt das Mikrofon nur auf demselben Rechner oder über HTTPS. Sonst in den Website-Einstellungen des Browsers das Mikrofon freigeben. |
 | „Die Spracheingabe ist nicht eingerichtet“ im Chat | Das Spracherkennungsmodell fehlt: `./install.sh` ausführen (nicht mit `--no-speech`). |
 | „Ich habe keine Sprache erkannt“ im Chat | Aufnahme zu leise, zu kurz oder nur Rauschen. Näher ans Mikrofon, Mikrofon im Betriebssystem prüfen. |
+| „Für Kandinsky… fehlt ein Python-Paket“ im Chat | Meist `torchvision`, das ältere Installationen nicht mitbringen. `./install.sh --video` ausführen, er installiert es passend zur PyTorch-Variante. Danach den Chatbot neu starten. |
 | „Videomodell … fehlt“ im Chat | `./install.sh --video` ausführen, er setzt einen abgebrochenen Download fort. |
 | „Zu wenig freier Arbeitsspeicher für Kandinsky…“ im Chat | Der Textencoder braucht beim Laden etwa 25 GB freien Arbeitsspeicher. Andere Programme schließen; auf Rechnern mit 32 GB RAM wird es knapp. |
 | „Der Textencoder hat in float16 ungültige Werte geliefert“ | Die GPU kann kein bfloat16 (z. B. GTX 10xx) und das Modell rechnet in float16 nicht sauber. Anderes Videomodell wählen. |
@@ -450,6 +451,7 @@ Alles, was zur Laufzeit entsteht, steht in `.gitignore` und landet nicht im Repo
 - **Sofortige Sperre:** Ein Dienstkonto prüft nach der Anmeldung vor jeder Aktion, ob das Konto im AD noch Zugang hat. Gesperrte, deaktivierte, abgelaufene oder gelöschte Konten verlieren ihn sofort, auch in offenen Chats. Neue Umgebungsvariablen `AD_BIND_USER`, `AD_BIND_PASSWORD`, `AD_BIND_PASSWORD_FILE` und `AD_CHECK_SECONDS`.
 - **Admins:** Mit `AD_ADMIN_GROUPS` wählen nur Admins das Embedding-Modell, nur sie bekommen Cloud-Modelle angeboten, und nur sie löschen oder ersetzen Dokumente (Seitenleiste, Anhänge im Chat und API). Hochladen darf jeder. Die Modellwahl wird auf dem Server nachgeprüft.
 - **Agent:** `write_file` überschreibt keine Dokumente der Wissensbasis (`Dateien/`) mehr. Sonst ließ sich ein Dokument über den Agenten ersetzen, ohne dass der Suchindex nachgezogen wurde.
+- **Videomodell:** `torchvision` fehlte. Der Textencoder von Kandinsky 6.0 (Qwen2.5-VL) braucht es, ohne das Paket brach jedes Video beim Laden ab. Der Installer installiert es jetzt zusammen mit PyTorch aus derselben Quelle, ein fehlendes Paket meldet der Chat mit Installationshinweis.
 - **Log:** Bricht der Browser eine Anfrage ab (z. B. bei der Weiterleitung nach der Anmeldung), erscheint kein „RuntimeError: No response returned“ von Chainlit mehr im Terminal.
 - **Modelllisten:** Ein einzelnes Ollama-Modell, das sich nicht abfragen lässt (z. B. ein nicht mehr verfügbares Cloud-Modell), leert nicht mehr die ganze Auswahl.
 
@@ -492,6 +494,7 @@ Lizenzen der Python-Pakete laut den installierten Paketen (Stand der Installatio
 | [SQLAlchemy](https://github.com/sqlalchemy/sqlalchemy) / [aiosqlite](https://github.com/omnilib/aiosqlite) | Speicher der Chat-Historie (SQLite) | MIT |
 | [Diffusers](https://github.com/huggingface/diffusers), [Transformers](https://github.com/huggingface/transformers), [Accelerate](https://github.com/huggingface/accelerate), [huggingface_hub](https://github.com/huggingface/huggingface_hub) | Bild- und Videogenerierung, Spracherkennung (Whisper), Modelldownload | Apache-2.0 |
 | [PyTorch](https://github.com/pytorch/pytorch) | Rechnen auf GPU/CPU für FLUX, das Videomodell und die Beispielnetze | BSD-3-Clause |
+| [torchvision](https://github.com/pytorch/vision) | Bild- und Videoverarbeitung für den Textencoder des Videomodells (Qwen2.5-VL) | BSD-3-Clause |
 | [PyAV](https://github.com/PyAV-Org/PyAV) | Videos mit Ton als MP4 speichern | BSD-3-Clause |
 | [Pillow](https://github.com/python-pillow/Pillow) | Bilder einlesen (Beispielnetze), Diagramme zeichnen | MIT-CMU |
 | [ldap3](https://github.com/cannatag/ldap3) | Anmeldung mit Active Directory (optional) | LGPL-3.0 |

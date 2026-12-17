@@ -38,6 +38,7 @@ dev = [
 # networks/. Der Installer wählt die passende PyTorch-Variante (CUDA/CPU).
 image = [
     "torch",
+    "torchvision",  # braucht der Textencoder des Videomodells (Qwen2.5-VL)
     "diffusers",
     "transformers",
     "accelerate",

@@ -107,7 +107,11 @@ def _load(model_dir: Path, components: list[str], skip: list[str], torch: Any) -
     _check_free_ram(model_dir, components)
     dtype = _dtype(torch)
     # Im gespeicherten Format laden und danach umwandeln, wie bei FLUX (spart Arbeitsspeicher beim Laden).
-    pipe = DiffusionPipeline.from_pretrained(model_dir, torch_dtype=torch.bfloat16, **{name: None for name in skip})
+    try:
+        pipe = DiffusionPipeline.from_pretrained(model_dir, torch_dtype=torch.bfloat16, **{name: None for name in skip})
+    except ImportError as exc:  # z. B. torchvision für den Textencoder Qwen2.5-VL
+        raise VideoBackendError(f"Für {model_dir.name} fehlt ein Python-Paket: {str(exc).strip().splitlines()[0]} "
+                                "Installation: ./install.sh --video (Windows: install.bat --video)") from exc
     if dtype != torch.bfloat16:
         pipe.to(dtype=dtype)
     if torch.cuda.is_available():
