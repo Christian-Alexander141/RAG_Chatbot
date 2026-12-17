@@ -59,3 +59,6 @@ src/ui/chainlit.md
 src/ui/.chainlit/translations/
 # Outlook-Plugin: Zugangsdaten zum Exchange-Server liegen im Plugin-Ordner, gehören aber nicht ins Repository
 plugins/*/zugang.json
+
+# Arbeitsvertrag zur KI-Zusammenarbeit, nur lokal
+vertrags.md
